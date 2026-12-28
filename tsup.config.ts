@@ -17,6 +17,7 @@ export default defineConfig({
     sourcemap: false,
     clean: true,
     splitting: false,
+    shims: true,
     external: ["react", "node:async_hooks", "async_hooks", "vite", "vue", "svelte"],
     plugins: [
         {

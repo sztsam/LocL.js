@@ -2,8 +2,9 @@ import {
   ScopeType, Formatter, Language, EffectiveFormatters, FormatOptions, InterpolationOptions,
   NestedKeyOf, NestedKeyOfObj, PathValue, TranslationObjectFor, PluralKeys, DeepMergeResources, 
   TagInterpolationOptions, PluralParamsFor, TArgs, TResult, Subscriber, Unsubscribe, ResourceLoader,
-  PseudoLocalizationOptions, Direction, LocaleMetadata, TemplateChunk, FormatterCall
+  PseudoLocalizationOptions, Direction, LocaleMetadata, TemplateChunk
 } from "./types.js";
+import { compileTemplate } from "./template.js";
 import { type DefaultFormatters, defaultFormatters } from "./formatters.js";
 
 const PSEUDO_ACCENT_MAP: Record<string, string> = {
@@ -77,6 +78,7 @@ export class LocL<
   StrictParams extends boolean = true
 > {
   private readonly rootInstance: LocL<T, Fallback, any, F, UseDefaultFormatter, StrictParams> = this;
+  private readonly pinnedLanguage?: Language<T>;
   private config: LocLConfig<T, Fallback, F>;
   private resources: T & Record<string, any>;
   private language: Language<T>;
@@ -133,40 +135,37 @@ export class LocL<
    * @param {Language<T>} [config.language] - The language to use.
    * @returns A new proxy `LocL` instance.
    */
-  public withConfig<N extends ScopeType<T, Fallback>>(config: { scope?: N, language?: Language<T> }): LocL<T, Fallback, N, F, UseDefaultFormatter, StrictParams> {
+  public withConfig<N extends ScopeType<T, Fallback> = S>(config: { scope?: N, language?: Language<T> }): LocL<T, Fallback, N, F, UseDefaultFormatter, StrictParams> {
     const root = this.rootInstance;
-    const cacheKey = `proxy::${config.language ?? this.language}::${Array.isArray(config.scope) ? config.scope.join("|") : config.scope ?? "*"}`;
+    const pinnedLanguage = config.language ?? this.pinnedLanguage;
+    const requestedScope = config.scope ?? this.scope;
+    const scope = Array.isArray(requestedScope) ? requestedScope.slice() : requestedScope;
+    const cacheKey = `proxy::${JSON.stringify([pinnedLanguage, scope])}`;
     if (root.cache.has(cacheKey)) {
       return root.cache.get(cacheKey) as LocL<T, Fallback, N, F, UseDefaultFormatter, StrictParams>;
     }
 
     const result = new Proxy(root, {
       get(target, prop, receiver) {
-        if (prop === "language") {
-          return config.language ?? target.language;
-        }
-        if (prop === "scope") {
-          return config.scope !== undefined ? config.scope : target.scope;
-        }
-        if (prop === "rootInstance") {
-          return target;
-        }
+        if (prop === "pinnedLanguage") { return pinnedLanguage; }
+        if (prop === "language") { return pinnedLanguage ?? target.language; }
+        if (prop === "scope") { return scope; }
         if (prop === "getLanguage") {
-          return () => config.language ?? target.language;
+          return () => pinnedLanguage ?? target.language;
         }
         if (prop === "getDirection") {
-          return (lang?: string) => target.getDirection(lang ?? config.language ?? target.language);
+          return (lang?: string) => target.getDirection(lang ?? pinnedLanguage ?? target.language);
         }
         if (prop === "isRTL") {
-          return (lang?: string) => target.isRTL(lang ?? config.language ?? target.language);
+          return (lang?: string) => target.isRTL(lang ?? pinnedLanguage ?? target.language);
         }
         if (prop === "getMetadata") {
-          return (lang?: string) => target.getMetadata(lang ?? config.language ?? target.language);
+          return (lang?: string) => target.getMetadata(lang ?? pinnedLanguage ?? target.language);
         }
-        if (prop === "subscribe" && config.language !== undefined) {
+        if (prop === "subscribe" && pinnedLanguage !== undefined) {
           return (listener: Subscriber<T>) => {
             try {
-              listener(config.language!, config.language!, target.getMetadata(config.language!));
+              listener(pinnedLanguage, pinnedLanguage, target.getMetadata(pinnedLanguage));
             }
             catch (err) {
               console.error("[LocL] Error in subscriber:", err);
@@ -643,7 +642,10 @@ export class LocL<
     let chunks = this.templateCache.get(cacheKey);
 
     if (!chunks) {
-      chunks = this.compileTemplateIntoChunks(template);
+      const accent = this.pseudoOptions?.enabled && this.pseudoOptions.accents !== false
+        ? this.applyPseudoAccents.bind(this)
+        : undefined;
+      chunks = compileTemplate(template, accent);
       if (this.config.useCache) {
         if (this.templateCache.size >= MAX_TEMPLATE_CACHE) {
           const keysToDelete = Array.from(this.templateCache.keys()).slice(0, 200);
@@ -680,106 +682,6 @@ export class LocL<
     }
 
     return output;
-  }
-
-  private compileTemplateIntoChunks(template: string): TemplateChunk[] {
-    const text = template;
-    const isPseudo = Boolean(this.pseudoOptions?.enabled);
-    const useAccents = this.pseudoOptions?.accents !== false;
-
-    const formatLit = (str: string): string => {
-      const unescaped = str.replace(/\\([{}])/g, "$1");
-      return isPseudo && useAccents ? this.applyPseudoAccents(unescaped) : unescaped;
-    };
-
-    const chunks: TemplateChunk[] = [];
-    let lastIndex = 0;
-    let depth = 0;
-    let start = -1;
-
-    for (let i = 0; i < text.length; i++) {
-      if (text[i] === "\\" && (text[i + 1] === "{" || text[i + 1] === "}")) {
-        i++;
-        continue;
-      }
-      if (text[i] === "{") {
-        if (depth === 0) {
-          if (i > lastIndex) {
-            const rawLit = text.slice(lastIndex, i);
-            chunks.push({
-              type: "lit",
-              value: formatLit(rawLit)
-            });
-          }
-          start = i;
-        }
-        depth++;
-      } else if (text[i] === "}") {
-        if (depth > 0) {
-          depth--;
-          if (depth === 0 && start >= 0) {
-            const raw = text.slice(start, i + 1);
-            let inner = raw.slice(1, -1);
-            if (inner.startsWith("{") && inner.endsWith("}")) {
-              inner = inner.slice(1, -1);
-            }
-
-            const selectMatch = inner.match(/^\s*([^,]+),\s*select\s*,\s*([\s\S]+)$/);
-            if (selectMatch) {
-              const field = selectMatch[1].trim();
-              const cases = this.parseSelectCases(selectMatch[2], isPseudo && useAccents);
-              chunks.push({ type: "select", field, cases });
-            } else {
-              const pluralMatch = inner.match(/^\s*([^,]+),\s*plural\s*,\s*([\s\S]+)$/);
-              if (pluralMatch) {
-                const field = pluralMatch[1].trim();
-                let body = pluralMatch[2];
-                let offset = 0;
-                const offsetMatch = body.match(/^\s*offset\s*:\s*(\d+)\s*([\s\S]+)$/);
-                if (offsetMatch) {
-                  offset = parseInt(offsetMatch[1], 10);
-                  body = offsetMatch[2];
-                }
-                const cases = this.parseSelectCases(body, isPseudo && useAccents);
-                chunks.push({ type: "plural", field, cases, offset });
-              } else {
-                const [name, ...pipeParts] = inner.split("|").map((s) => s.trim());
-                const formatters: FormatterCall[] = pipeParts.map((segment) => {
-                  const colonIdx = segment.indexOf(":");
-                  return colonIdx === -1
-                    ? { name: segment.trim(), args: [] }
-                    : {
-                      name: segment.slice(0, colonIdx).trim(),
-                      args: segment.slice(colonIdx + 1).split(",").map((a) => a.trim())
-                    };
-                });
-                chunks.push({ type: "var", name, raw, formatters });
-              }
-            }
-
-            lastIndex = i + 1;
-            start = -1;
-          }
-        }
-      }
-    }
-
-    // Prevent text duplication on unclosed curly brace
-    if (depth > 0 && start >= 0) {
-      const remaining = text.slice(start);
-      chunks.push({
-        type: "lit",
-        value: formatLit(remaining)
-      });
-    } else if (lastIndex < text.length) {
-      const remaining = text.slice(lastIndex);
-      chunks.push({
-        type: "lit",
-        value: formatLit(remaining)
-      });
-    }
-
-    return chunks;
   }
 
   private evaluateVariableChunk(chunk: TemplateChunk & { type: "var" }, values?: InterpolationOptions): string {
@@ -831,35 +733,6 @@ export class LocL<
     }
 
     return caseText.includes("{") ? this.evaluateTemplate(caseText, values, true) : caseText;
-  }
-
-  private parseSelectCases(casesBody: string, pseudoAccents = false): Record<string, string> {
-    const cases: Record<string, string> = {};
-    let i = 0;
-    while (i < casesBody.length) {
-      while (i < casesBody.length && /\s/.test(casesBody[i])) { i++; }
-      if (i >= casesBody.length) { break; }
-      let keyStart = i;
-      while (i < casesBody.length && casesBody[i] !== "{" && !/\s/.test(casesBody[i])) { i++; }
-      const caseKey = casesBody.slice(keyStart, i).trim();
-      while (i < casesBody.length && casesBody[i] !== "{") { i++; }
-      if (casesBody[i] === "{") {
-        let depth = 1;
-        let bodyStart = i + 1;
-        i++;
-        while (i < casesBody.length && depth > 0) {
-          if (casesBody[i] === "{") { depth++; }
-          else if (casesBody[i] === "}") { depth--; }
-          i++;
-        }
-        let caseText = casesBody.slice(bodyStart, i - 1).trim();
-        if (pseudoAccents) {
-          caseText = this.applyPseudoAccents(caseText);
-        }
-        if (caseKey) { cases[caseKey] = caseText; }
-      }
-    }
-    return cases;
   }
 
   private resolvePluralKey(key: string, values?: InterpolationOptions): string | undefined {
@@ -990,15 +863,14 @@ export class LocL<
   }
 
   private buildLanguageScopeCacheKey(language: Language<T>): string {
-    const scopeKey = Array.isArray(this.scope) ? this.scope.join("|") : this.scope;
+    const scopeKey = typeof this.scope === "string" ? "single:" + this.scope : JSON.stringify(this.scope);
     return `${language}::${scopeKey}`;
   }
 
   private invalidateCacheForLanguage(lang: Language<T> | string) {
     const prefix = `${lang}::`;
-    const proxyPrefix = `proxy::${lang}::`;
     for (const key of this.cache.keys()) {
-      if (key.startsWith(prefix) || key.startsWith(proxyPrefix)) {
+      if (key.startsWith(prefix)) {
         this.cache.delete(key);
       }
     }

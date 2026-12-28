@@ -66,7 +66,7 @@ function Trans(props) {
     getSnapshot,
     getSnapshot
   );
-  const scopeKey = Array.isArray(scope) ? scope.join("|") : scope;
+  const scopeKey = JSON.stringify(scope);
   const scopedTranslator = useMemo(() => {
     if (!activeTranslator) {
       return null;
@@ -116,8 +116,15 @@ function getLocalizedPath(pathname, locale, defaultLocale, prefixStrategy = "as-
 // src/react/index.tsx
 import { Fragment as Fragment2, jsx as jsx2, jsxs } from "react/jsx-runtime";
 var LocLContext = createContext(null);
+var methodCache = /* @__PURE__ */ new WeakMap();
 function bindApi(translator) {
-  return {
+  const cached = methodCache.get(translator);
+  if (cached) {
+    return cached;
+  }
+  const methods = {
+    changeLanguage: (lang) => translator.changeLanguage(lang),
+    getLanguage: () => translator.getLanguage(),
     t: translator.t.bind(translator),
     tt: translator.tt.bind(translator),
     plural: translator.plural.bind(translator),
@@ -130,21 +137,18 @@ function bindApi(translator) {
     isRTL: translator.isRTL.bind(translator),
     getMetadata: translator.getMetadata.bind(translator)
   };
+  methodCache.set(translator, methods);
+  return methods;
 }
 function useTranslatorSubscription(translator) {
+  const subscribe = useMemo2(() => (onStoreChange) => translator.subscribe(onStoreChange), [translator]);
   const getSnapshot = () => typeof translator.getVersion === "function" ? translator.getVersion() : translator.getLanguage?.() || "";
-  useSyncExternalStore2(
-    (onStoreChange) => translator.subscribe(onStoreChange),
-    getSnapshot,
-    getSnapshot
-  );
+  useSyncExternalStore2(subscribe, getSnapshot, getSnapshot);
 }
 function toResult(translator) {
   return {
     translator,
     language: translator.getLanguage(),
-    changeLanguage: (lang) => translator.changeLanguage(lang),
-    getLanguage: () => translator.getLanguage(),
     direction: translator.getDirection(),
     ...bindApi(translator)
   };
@@ -200,7 +204,7 @@ function suspendUntilLoaded(translator, language, scopes, loader) {
 }
 function useScopedTranslation(base, scope, options) {
   const { translator, language } = base;
-  const scopeKey = Array.isArray(scope) ? scope.join("|") : scope;
+  const scopeKey = JSON.stringify(scope);
   const scopes = Array.isArray(scope) ? scope : typeof scope === "string" ? [scope] : [void 0];
   const isReady = scopes.every((s) => translator.isLoaded(language, s));
   if (!isReady && options?.suspense) {
@@ -211,7 +215,7 @@ function useScopedTranslation(base, scope, options) {
       const pendingScopes = scopes.filter((s) => !translator.isLoaded(language, s));
       if (pendingScopes.length > 0) {
         Promise.all(pendingScopes.map((s) => translator.load(language, s, options?.loader))).catch((err) => {
-          console.error(`[LocL] Failed to load translations for "${scopeKey}":`, err);
+          console.error(`[LocL] Failed to load translations for "${scope}":`, err);
         });
       }
     }

@@ -43,6 +43,33 @@ declare module "../src/react/index.js" {
 }
 
 describe("React Integration", () => {
+  it("keeps bound methods stable across renders while reading the current language", () => {
+    const root = initLocL({ resources, fallbackLanguage: "en" });
+    const suite = createLocLReact(root);
+    const renders: Array<Record<string, unknown>> = [];
+    function Component() {
+      const base = useLocL();
+      const scoped = useTranslation("user");
+      const bound = suite.useTranslation("user");
+      renders.push({
+        rootT: base.t, t: scoped.t, rich: scoped.rich, get: scoped.get,
+        changeLanguage: scoped.changeLanguage, getLanguage: scoped.getLanguage,
+        boundT: bound.t, boundFormat: bound.format
+      });
+      return <span>{scoped.language} {bound.t("greeting")}</span>;
+    }
+    const tree = <LocLProvider translator={root}><Component /></LocLProvider>;
+    expect(renderToStaticMarkup(tree)).toContain("en Greetings");
+    expect(renderToStaticMarkup(tree)).toContain("en Greetings");
+    root.changeLanguage("de");
+    expect(renderToStaticMarkup(tree)).toContain("de Grüße");
+    for (const key of Object.keys(renders[0])) {
+      expect(renders[1][key]).toBe(renders[0][key]);
+      expect(renders[2][key]).toBe(renders[0][key]);
+    }
+    expect(renders[0].rootT).not.toBe(renders[0].t);
+  });
+
   it("should render translations with useTranslation and LocLProvider with strict typing", () => {
     const translator = initLocL({ resources, fallbackLanguage: "en" });
 

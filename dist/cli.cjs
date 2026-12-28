@@ -6,6 +6,10 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
     for (let key of __getOwnPropNames(from))
@@ -22,6 +26,29 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
   mod
 ));
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+// src/cli/bin.ts
+var bin_exports = {};
+__export(bin_exports, {
+  checkTranslations: () => checkTranslations,
+  compileTranslations: () => compileTranslations,
+  extractKeys: () => extractKeys,
+  getTranslationStatus: () => getTranslationStatus,
+  maskTokens: () => maskTokens,
+  runCli: () => runCli,
+  translateBatchWithProvider: () => translateBatchWithProvider,
+  translateTranslations: () => translateTranslations,
+  unmaskTokens: () => unmaskTokens
+});
+module.exports = __toCommonJS(bin_exports);
+
+// node_modules/tsup/assets/cjs_shims.js
+var getImportMetaUrl = () => typeof document === "undefined" ? new URL(`file:${__filename}`).href : document.currentScript && document.currentScript.tagName.toUpperCase() === "SCRIPT" ? document.currentScript.src : new URL("main.js", document.baseURI).href;
+var importMetaUrl = /* @__PURE__ */ getImportMetaUrl();
+
+// src/cli/bin.ts
+var import_node_url = require("url");
 
 // src/cli/extract.ts
 var import_node_fs = __toESM(require("fs"), 1);
@@ -179,6 +206,139 @@ function extractKeys(options = {}) {
 var import_node_fs2 = __toESM(require("fs"), 1);
 var import_node_path2 = __toESM(require("path"), 1);
 
+// src/template.ts
+function compileTemplate(text, accent) {
+  const formatLit = (str) => {
+    const unescaped = str.replace(/\\([{}])/g, "$1");
+    return accent ? accent(unescaped) : unescaped;
+  };
+  const chunks = [];
+  let lastIndex = 0;
+  let depth = 0;
+  let start = -1;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\" && (text[i + 1] === "{" || text[i + 1] === "}")) {
+      i++;
+      continue;
+    }
+    if (text[i] === "{") {
+      if (depth === 0) {
+        if (i > lastIndex) {
+          const rawLit = text.slice(lastIndex, i);
+          chunks.push({
+            type: "lit",
+            value: formatLit(rawLit)
+          });
+        }
+        start = i;
+      }
+      depth++;
+    } else if (text[i] === "}") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && start >= 0) {
+          const raw = text.slice(start, i + 1);
+          let inner = raw.slice(1, -1);
+          if (inner.startsWith("{") && inner.endsWith("}")) {
+            inner = inner.slice(1, -1);
+          }
+          const selectMatch = inner.match(/^\s*([^,]+),\s*select\s*,\s*([\s\S]+)$/);
+          if (selectMatch) {
+            const field = selectMatch[1].trim();
+            const cases = parseSelectCases(selectMatch[2], accent);
+            chunks.push({ type: "select", field, cases });
+          } else {
+            const pluralMatch = inner.match(/^\s*([^,]+),\s*plural\s*,\s*([\s\S]+)$/);
+            if (pluralMatch) {
+              const field = pluralMatch[1].trim();
+              let body = pluralMatch[2];
+              let offset = 0;
+              const offsetMatch = body.match(/^\s*offset\s*:\s*(\d+)\s*([\s\S]+)$/);
+              if (offsetMatch) {
+                offset = parseInt(offsetMatch[1], 10);
+                body = offsetMatch[2];
+              }
+              const cases = parseSelectCases(body, accent);
+              chunks.push({ type: "plural", field, cases, offset });
+            } else {
+              const [name, ...pipeParts] = inner.split("|").map((s) => s.trim());
+              const formatters = pipeParts.map((segment) => {
+                const colonIdx = segment.indexOf(":");
+                return colonIdx === -1 ? { name: segment.trim(), args: [] } : {
+                  name: segment.slice(0, colonIdx).trim(),
+                  args: segment.slice(colonIdx + 1).split(",").map((a) => a.trim())
+                };
+              });
+              chunks.push({ type: "var", name, raw, formatters });
+            }
+          }
+          lastIndex = i + 1;
+          start = -1;
+        }
+      }
+    }
+  }
+  if (depth > 0 && start >= 0) {
+    const remaining = text.slice(start);
+    chunks.push({
+      type: "lit",
+      value: formatLit(remaining)
+    });
+  } else if (lastIndex < text.length) {
+    const remaining = text.slice(lastIndex);
+    chunks.push({
+      type: "lit",
+      value: formatLit(remaining)
+    });
+  }
+  return chunks;
+}
+function parseSelectCases(casesBody, accent) {
+  const cases = {};
+  let i = 0;
+  while (i < casesBody.length) {
+    while (i < casesBody.length && /\s/.test(casesBody[i])) {
+      i++;
+    }
+    if (i >= casesBody.length) {
+      break;
+    }
+    const keyStart = i;
+    while (i < casesBody.length && casesBody[i] !== "{" && !/\s/.test(casesBody[i])) {
+      i++;
+    }
+    const caseKey = casesBody.slice(keyStart, i).trim();
+    while (i < casesBody.length && casesBody[i] !== "{") {
+      i++;
+    }
+    if (casesBody[i] === "{") {
+      let depth = 1;
+      const bodyStart = i + 1;
+      i++;
+      while (i < casesBody.length && depth > 0) {
+        if (casesBody[i] === "\\" && (casesBody[i + 1] === "{" || casesBody[i + 1] === "}")) {
+          i += 2;
+          continue;
+        }
+        if (casesBody[i] === "{") {
+          depth++;
+        } else if (casesBody[i] === "}") {
+          depth--;
+        }
+        i++;
+      }
+      let caseText = casesBody.slice(bodyStart, i - 1).trim();
+      if (accent) {
+        caseText = accent(caseText);
+      }
+      if (caseKey) {
+        cases[caseKey] = caseText;
+      }
+    }
+  }
+  return cases;
+}
+
 // src/index.ts
 function flattenDictionary(obj, prefix = "") {
   const result = {};
@@ -230,15 +390,27 @@ function unflattenDictionary(flat) {
 }
 
 // src/cli/check.ts
-function extractTemplateTokens(str) {
-  if (typeof str !== "string") {
+function extractTemplateTokens(value) {
+  if (typeof value !== "string") {
     return [];
   }
-  const matches = str.match(/\{+([^{}|,]+)(?:[^{}]*)\}+/g);
-  if (!matches) {
-    return [];
+  const names = /* @__PURE__ */ new Set();
+  const pending = [value];
+  while (pending.length) {
+    for (const chunk of compileTemplate(pending.pop())) {
+      if (chunk.type === "var") {
+        names.add(chunk.name.split(",", 1)[0].trim());
+      } else if (chunk.type === "select" || chunk.type === "plural") {
+        names.add(chunk.field);
+        for (const text of Object.values(chunk.cases)) {
+          if (text.includes("{")) {
+            pending.push(text);
+          }
+        }
+      }
+    }
   }
-  return Array.from(new Set(matches.map((m) => m.replace(/^[{}]+|[{}]+$/g, "").split(/[,|]/)[0].trim()))).sort();
+  return Array.from(names).sort();
 }
 function extractXmlTags(str) {
   if (typeof str !== "string") {
@@ -249,6 +421,18 @@ function extractXmlTags(str) {
     return [];
   }
   return Array.from(new Set(matches.map((t) => t.replace(/\s+[^>]*\/?/, "").replace(/[<>/]/g, "")))).sort();
+}
+function passesCheck(info, options) {
+  if (info.missing.length) {
+    return false;
+  }
+  if (options.strict && (info.extraneous.length || info.empty.length)) {
+    return false;
+  }
+  if (options.lintParams && (info.paramMismatches.length || info.tagMismatches.length)) {
+    return false;
+  }
+  return true;
 }
 function checkTranslations(options = {}) {
   const localesDir = options.localesDir ?? "locales";
@@ -273,7 +457,11 @@ function checkTranslations(options = {}) {
     return true;
   });
   const locales = {};
-  let overallSuccess = true;
+  const baseEntries = baseKeys.map((key) => ({
+    key,
+    baseParams: extractTemplateTokens(flatBase[key]),
+    baseTags: extractXmlTags(flatBase[key])
+  }));
   for (const file of entries) {
     const lang = file.replace(/\.json$/, "");
     const targetPath = import_node_path2.default.join(localesDir, file);
@@ -298,26 +486,15 @@ function checkTranslations(options = {}) {
     }
     const paramMismatches = [];
     const tagMismatches = [];
-    for (const k of baseKeys) {
-      const baseParams = extractTemplateTokens(flatBase[k]);
+    for (const { key: k, baseParams, baseTags } of baseEntries) {
       const targetParams = extractTemplateTokens(flatTarget[k]);
       if (baseParams.join(",") !== targetParams.join(",")) {
         paramMismatches.push({ key: k, baseParams, targetParams });
       }
-      const baseTags = extractXmlTags(flatBase[k]);
       const targetTags = extractXmlTags(flatTarget[k]);
       if (baseTags.join(",") !== targetTags.join(",")) {
         tagMismatches.push({ key: k, baseTags, targetTags });
       }
-    }
-    if (missing.length > 0 && !options.fix) {
-      overallSuccess = false;
-    }
-    if (options.strict && (extraneous.length > 0 || empty.length > 0)) {
-      overallSuccess = false;
-    }
-    if (options.lintParams && (paramMismatches.length > 0 || tagMismatches.length > 0)) {
-      overallSuccess = false;
     }
     locales[lang] = {
       missing: options.fix ? [] : missing,
@@ -330,7 +507,7 @@ function checkTranslations(options = {}) {
     };
   }
   return {
-    success: overallSuccess,
+    success: Object.values(locales).every((info) => passesCheck(info, options)),
     baseLang,
     totalBaseKeys: baseKeys.length,
     locales
@@ -681,6 +858,7 @@ Options:
   --fix            Auto-adds missing keys to secondary languages
   --force          Forces re-translation of existing keys
   --strict         Fails if extraneous or empty keys are found
+  --lint-params    Check interpolation, ICU parameters and markup tags
   --clean          Removes orphaned keys from translation file
   --dry-run        Runs extraction/translation without writing to disk
   --flat           Generates single-level dot keys
@@ -689,7 +867,7 @@ Options:
     return 0;
   }
   if (command === "--version" || command === "-v") {
-    console.log("2.5.1");
+    console.log("2.5.2");
     return 0;
   }
   const parseFlag = (name) => {
@@ -723,24 +901,34 @@ Options:
       return 0;
     }
     if (command === "check") {
-      const res = checkTranslations({
+      const lintParams = hasFlag("--lint-params") || hasFlag("--lint");
+      const options = {
         localesDir,
         baseLang,
         fix: hasFlag("--fix"),
         strict: hasFlag("--strict"),
-        lintParams: hasFlag("--lint-params") || hasFlag("--lint")
-      });
+        lintParams
+      };
+      const res = checkTranslations(options);
       console.log(`
 LocL Parity Report (Base: ${res.baseLang}, ${res.totalBaseKeys} keys):`);
       for (const [lang, info] of Object.entries(res.locales)) {
-        const status = info.missing.length === 0 ? "\u2714 OK" : `\u2716 ${info.missing.length} missing`;
+        const status = passesCheck(info, options) ? "\u2714 OK" : "\u2716 Failed";
         console.log(`  \u2022 [${lang}] ${status} (${info.total} keys, ${info.extraneous.length} extra, ${info.empty.length} empty)`);
         if (info.missing.length > 0) {
           console.log(`    Missing: ${info.missing.slice(0, 5).join(", ")}${info.missing.length > 5 ? "..." : ""}`);
         }
+        if (lintParams) {
+          for (const { key, baseParams, targetParams } of info.paramMismatches) {
+            console.log(`    Parameters in ${key}: expected [${baseParams.join(", ")}], got [${targetParams.join(", ")}]`);
+          }
+          for (const { key, baseTags, targetTags } of info.tagMismatches) {
+            console.log(`    Tags in ${key}: expected [${baseTags.join(", ")}], got [${targetTags.join(", ")}]`);
+          }
+        }
       }
       if (!res.success) {
-        console.error("\n\u274C [LocL] Parity check failed. Use --fix or 'locl translate' to automatically backfill missing keys.");
+        console.error("\n\u274C [LocL] Parity check failed.");
         return 1;
       }
       console.log("\n\u2714 [LocL] All language dictionaries are in parity.");
@@ -796,11 +984,20 @@ LocL Translation Coverage (Base: ${res.baseLang}, ${res.totalKeys} keys):`);
 }
 
 // src/cli/bin.ts
-runCli().then((code) => {
-  if (typeof code === "number") {
-    process.exit(code);
-  }
-}).catch((err) => {
-  console.error(err);
-  process.exit(1);
+if (process.argv[1] && (0, import_node_url.pathToFileURL)(process.argv[1]).href === importMetaUrl) {
+  runCli().then((code) => {
+    process.exitCode = code;
+  });
+}
+// Annotate the CommonJS export names for ESM import in node:
+0 && (module.exports = {
+  checkTranslations,
+  compileTranslations,
+  extractKeys,
+  getTranslationStatus,
+  maskTokens,
+  runCli,
+  translateBatchWithProvider,
+  translateTranslations,
+  unmaskTokens
 });

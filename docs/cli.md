@@ -82,7 +82,7 @@ npx locl check --fix
 
 ### Parameter & Markup Tag Linting (`--lint-params` / `--lint`)
 
-In v2.5.1, `locl check` includes deep linting for interpolation tokens and XML/JSX markup tags:
+In v2.5.2, `locl check` validates interpolation tokens, nested ICU `select`/`plural` parameters, and XML/JSX markup tags using the same grammar as the runtime:
 
 ```bash
 npx locl check --lint-params
@@ -97,9 +97,9 @@ When mismatches are detected, CI fails with exit code `1` and outputs a diagnost
 
 ```text
 LocL Parity Report (Base: en, 180 keys):
-  • [es] ✖ Parameter/Tag Mismatches detected:
-      Key: "checkout.greeting" -> Base params: ["name"], Target params: ["user"]
-      Key: "auth.terms" -> Base tags: ["link"], Target tags: []
+  • [es] ✖ Failed (180 keys, 0 extra, 0 empty)
+    Parameters in checkout.greeting: expected [name], got [user]
+    Tags in auth.terms: expected [link], got []
 ```
 
 ---

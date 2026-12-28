@@ -1,5 +1,6 @@
 import { initLocL, LocL, defineResources, defineStrictResources, defineFastResources, flattenDictionary, unflattenDictionary } from '../src/index';
 import { FlattenKeys, PreFlattened } from "../src/types";
+import { parseSelectCases } from "../src/template";
 
 describe('initLocL', () => {
   const resources = {
@@ -309,6 +310,42 @@ describe('initLocL', () => {
     warnSpy.mockRestore();
   });
 
+  it.each([true, false])("keeps dynamic and pinned proxies distinct (pinned first: %s)", pinnedFirst => {
+    const root = initLocL({
+      resources: { en: { nav: { title: "Home" } }, de: { nav: { title: "Start" } } },
+      fallbackLanguage: "en"
+    });
+    const pinnedConfig = { scope: "nav", language: "en" } as const;
+    const dynamicConfig = { scope: "nav" } as const;
+    const first = root.withConfig(pinnedFirst ? pinnedConfig : dynamicConfig);
+    const pinned = root.withConfig(pinnedConfig);
+    const dynamic = root.withConfig(dynamicConfig);
+    expect(first).toBe(pinnedFirst ? pinned : dynamic);
+    expect(pinned).not.toBe(dynamic);
+    root.changeLanguage("de");
+    expect(dynamic.t("title")).toBe("Start");
+    expect(pinned.t("title")).toBe("Home");
+    expect(root.withConfig(dynamicConfig)).toBe(dynamic);
+    expect(root.withConfig(pinnedConfig)).toBe(pinned);
+    expect(root.withConfig({ scope: ["nav"] }).t("nav.title")).toBe("Start");
+  });
+
+  it("inherits scope and fixed language in either order without poisoning the root cache", () => {
+    const root = initLocL({
+      resources: { en: { nav: { title: "Home" } }, de: { nav: { title: "Start" } } },
+      fallbackLanguage: "en"
+    });
+    const german = root.withConfig({ language: "de" });
+    const byLanguage = german.withConfig({ scope: "nav" });
+    const byScope = root.withConfig({ scope: "nav" }).withConfig({ language: "de" });
+    expect(byLanguage.t("title")).toBe("Start");
+    expect(byScope.t("title")).toBe("Start");
+    expect(byScope).toBe(byLanguage);
+    expect(root.withConfig({ language: "de", scope: "nav" })).toBe(byLanguage);
+    expect(byLanguage.withConfig({ language: "en" }).t("title")).toBe("Home");
+    expect(root.getLanguage()).toBe("en");
+  });
+
   it('should cover proxy traps in withConfig and makeReadOnly', () => {
     const translator = initLocL({
       resources,
@@ -509,8 +546,8 @@ describe('initLocL', () => {
     expect(translator.t('select', { gender: 'female' })).toBe('She is a person.');
     expect(translator.t('select', { gender: 'other' })).toBe('They is a person.');
     expect(translator.t('select', { gender: 'unknown' })).toBe('They is a person.');
-    // @ts-expect-error
-    expect(translator.parseSelectCases("male {He}")).toEqual({ male: "He" });
+    expect(parseSelectCases("male {He}")).toEqual({ male: "He" });
+    expect(parseSelectCases("one {\\{text} other {#}")).toEqual({ one: "\\{text", other: "#" });
 
     // Unmatched closing brace (depth === 0)
     const tUnmatched = initLocL({
@@ -1190,11 +1227,7 @@ describe('initLocL', () => {
     expect(arrScopedTranslator.get("scopeTest.a")).toBe("A");
   });
 
-  it("should test parseSelectCases default argument and unflatten terminal prototype keys", () => {
-    const translator = initLocL({ resources, fallbackLanguage: "en" });
-    // @ts-expect-error
-    expect(translator.parseSelectCases("male {He}")).toEqual({ male: "He" });
-
+  it("should skip terminal prototype keys when unflattening", () => {
     const protoPolluted = unflattenDictionary({
       "safe.__proto__": "blocked",
       "safe.constructor": "blocked",

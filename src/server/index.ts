@@ -442,18 +442,13 @@ export interface DehydratedLocLState {
 }
 
 export function dehydrate(translatorOrSuite?: LocL<any, any, any, any, any, any> | ServerTranslator<any, any, any> | LocLServerSuite<any, any>): DehydratedLocLState {
-  let activeTranslator: LocL<any, any, any, any, any, any> | null = null;
-  if (translatorOrSuite && "translator" in translatorOrSuite && translatorOrSuite.translator instanceof LocL) {
-    activeTranslator = translatorOrSuite.translator;
-  } else if (translatorOrSuite instanceof LocL) {
-    activeTranslator = translatorOrSuite;
-  } else if (defaultServerInstance) {
-    activeTranslator = defaultServerInstance.translator;
-  }
-
-  const locale = activeTranslator ? activeTranslator.getLanguage() : getLocale();
+  const source = translatorOrSuite ?? defaultServerInstance;
+  const store = source && "storage" in source ? source.storage.getStore() : undefined;
+  const candidate = source && "translator" in source ? source.translator : source;
+  const activeTranslator = store?.translator ?? (candidate?.getLanguage ? candidate : null);
+  const locale = store?.locale ?? activeTranslator?.getLanguage() ?? getLocale();
   const resources = activeTranslator ? { [locale]: (activeTranslator as any).resources?.[locale] ?? {} } : {};
-  const direction = activeTranslator ? activeTranslator.getDirection(locale) : "ltr";
+  const direction = activeTranslator?.getDirection(locale) ?? "ltr";
 
   return {
     locale,

@@ -2,6 +2,30 @@
 
 All notable changes to **LocL.js** are documented here.
 
+## [2.5.2] — 2026-12-28
+
+### Fixed
+
+- **CLI Binary Entry Point & Packaging (`bin/locl.js`, `src/cli/bin.ts`)**:
+  - Added the `bin/locl.js` executable shim referenced by `package.json` (`"bin": { "locl": "./bin/locl.js" }`), invoking `runCli()` from `dist/cli.js` and propagating `process.exitCode`.
+  - Updated `src/cli/bin.ts` to re-export `./index.js` and guard direct execution with `pathToFileURL(process.argv[1]).href === import.meta.url` so `dist/cli.js` supports both direct CLI invocation and programmatic imports.
+  - Enabled `shims: true` in `tsup.config.ts` for dual ESM/CJS compatibility.
+- **CLI Parameter Linting & Parity Reporting (`src/template.ts`, `src/cli/check.ts`, `src/cli/index.ts`)**:
+  - Extracted the template parser (`compileTemplate`, `parseSelectCases`) into a shared `src/template.ts` module used by both the runtime `LocL` engine and `locl check`.
+  - `locl check --lint-params` now walks the runtime template grammar (including nested ICU `select` and `plural` blocks), allowing branch labels and translated literals to vary by language while verifying selectors and nested parameters match.
+  - Exported `passesCheck()` and unified pass/fail reporting so `--strict` and `--lint-params` failures accurately report `✖ Failed` and print parameter/tag mismatch details in CLI output.
+  - Documented `--lint-params` in `locl --help`.
+- **Proxy Inheritance & Cache Keying (`src/LocL.ts`)**:
+  - `withConfig()` now inherits `pinnedLanguage` and `scope` from the parent proxy when omitted, keeping live (unpinned) translators live even when the root currently uses the same language as a pinned view.
+  - Defaulted the generic parameter `N = S` on `withConfig<N = S>()` so overriding only `language` preserves the parent scope type.
+  - Switched proxy cache keys from `join("|")` to collision-free `JSON.stringify([pinnedLanguage, scope])` and cloned array scopes to avoid external mutation.
+- **React Hook & Subscription Stability (`src/react/index.tsx`, `src/react/Trans.tsx`)**:
+  - Cached bound translator methods (`t`, `tt`, `plural`, `ordinal`, `rich`, `format`, `get`, `getObj`, `getDirection`, `isRTL`, `getMetadata`, `changeLanguage`, `getLanguage`) per translator instance using a `WeakMap` so method identities remain stable across renders while `language` and `direction` remain live snapshots.
+  - Memoized the `subscribe` callback passed to `useSyncExternalStore` via `useMemo` in `useTranslatorSubscription`.
+  - Switched React `scopeKey` generation in `useScopedTranslation` and `<Trans />` from `join("|")` to `JSON.stringify(scope)` to prevent key collisions.
+- **Cross-Bundle Server Dehydration (`src/server/index.ts`)**:
+  - Updated `dehydrate()` to unwrap translators, suites, and active `AsyncLocalStorage` stores by API shape rather than `instanceof LocL`, ensuring explicit translator proxies always take precedence even when core and server entry points bundle distinct `LocL` constructors.
+
 ## [2.5.1] — 2026-11-03
 
 ### Fixed
