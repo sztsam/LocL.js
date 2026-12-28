@@ -220,6 +220,44 @@ describe("LocL CLI & Developer Pipeline (locl-cli)", () => {
   });
 
   describe("locl check", () => {
+    it("lints ICU fields and nested variables independently of localized branches", async () => {
+      const en = {
+        count: "{count, plural, one {# item} other {# items}}",
+        message: "{role, select, admin {{n, plural, offset:1 =0 {None} other {{name | upper} and # more}}} other {Guest}}",
+        simple: "Hello {{name}} \\{literal\\}"
+      };
+      const pl = {
+        count: "{count, plural, one {# rzecz} few {# rzeczy} many {# rzeczy} other {# rzeczy}}",
+        message: "{role, select, other {Gość} admin {{n, plural, offset:1 other {{name} i # więcej}}}}",
+        simple: "Witaj {name} \\{tekst\\}"
+      };
+      fs.writeFileSync(path.join(localesDir, "en.json"), JSON.stringify(en));
+      fs.writeFileSync(path.join(localesDir, "pl.json"), JSON.stringify(pl));
+      const options = { localesDir, lintParams: true, strict: true };
+      expect(checkTranslations(options).success).toBe(true);
+
+      pl.message = pl.message.replace("{role,", "{person,").replace("{name}", "").replace("{n,", "{num,");
+      fs.writeFileSync(path.join(localesDir, "pl.json"), JSON.stringify(pl));
+      const result = checkTranslations(options);
+      expect(result.success).toBe(false);
+      expect(result.locales.pl.paramMismatches).toEqual([
+        { key: "message", baseParams: ["n", "name", "role"], targetParams: ["num", "person"] }
+      ]);
+      const log = jest.spyOn(console, "log").mockImplementation();
+      const error = jest.spyOn(console, "error").mockImplementation();
+      try {
+        pl.simple = "<link>{name}</link>";
+        fs.writeFileSync(path.join(localesDir, "pl.json"), JSON.stringify(pl));
+        expect(await runCli(["check", "--locales", localesDir, "--strict", "--lint-params"])).toBe(1);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining("[pl] ✖ Failed"));
+        expect(log).toHaveBeenCalledWith(expect.stringContaining("Parameters in message: expected [n, name, role]"));
+        expect(log).toHaveBeenCalledWith(expect.stringContaining("Tags in simple"));
+      } finally {
+        log.mockRestore();
+        error.mockRestore();
+      }
+    });
+
     it("should detect missing keys across secondary language files", () => {
       fs.writeFileSync(
         path.join(localesDir, "en.json"),
@@ -535,11 +573,16 @@ describe("LocL CLI & Developer Pipeline (locl-cli)", () => {
       compileTranslations({ localesDir, output: jsonOut, format: "json" });
       expect(fs.existsSync(jsonOut)).toBe(true);
 
-      const jsonDef = compileTranslations({ localesDir, format: "json" });
-      expect(jsonDef.outputFile).toContain(".json");
-
-      const cjsDef = compileTranslations({ localesDir, format: "cjs" });
-      expect(cjsDef.outputFile).toContain(".js");
+      const previousDirectory = process.cwd();
+      try {
+        process.chdir(tempDir);
+        const jsonDef = compileTranslations({ localesDir, format: "json" });
+        expect(jsonDef.outputFile).toContain(".json");
+        const cjsDef = compileTranslations({ localesDir, format: "cjs" });
+        expect(cjsDef.outputFile).toContain(".js");
+      } finally {
+        process.chdir(previousDirectory);
+      }
 
       const cExistsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(true);
       // @ts-expect-error

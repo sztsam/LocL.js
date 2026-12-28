@@ -400,6 +400,21 @@ describe("Server Components & Async Request Isolation (locl-js/server)", () => {
     expect(response2.status).toBe(200);
   });
 
+  it("dehydrates the selected language across independent core and server module copies", async () => {
+    let otherCore: typeof import("../src/index.js");
+    jest.isolateModules(() => {
+      otherCore = require("../src/index.js");
+    });
+    const root = otherCore!.initLocL({ resources, fallbackLanguage: "en" });
+    const suite = createLocLServer(root);
+    const german = await suite.getTranslator("auth", { locale: "de" });
+    const expected = { locale: "de", direction: "ltr", resources: { de: resources.de } };
+    expect(dehydrate(german)).toEqual(expected);
+    expect(dehydrate(german.translator)).toEqual(expected);
+    expect(suite.runWithLocale("de", () => dehydrate(suite))).toEqual(expected);
+    expect(root.getLanguage()).toBe("en");
+  });
+
   it("should dehydrate translator state for client hydration", async () => {
     const translator = initLocL({ resources, fallbackLanguage: "en" });
     const suite = createLocLServer(translator);

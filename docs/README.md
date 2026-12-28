@@ -1,6 +1,6 @@
 # LocL.js Documentation 🌐
 
-Welcome to the official documentation for **LocL.js (v2.5.0)** — the ultra-fast, lightweight, and complete TypeScript internationalization library.
+Welcome to the official documentation for **LocL.js (v2.5.2)** — the ultra-fast, lightweight, and complete TypeScript internationalization library.
 
 LocL is designed from the ground up for modern developer ergonomics: compile-time parameter extraction, pre-compiled template execution, native ICU inline plurals, React Server Components (RSC), automated AI translation CLI, universal detection, and first-class framework adapters for React, Svelte, Vue 3, and Vite.
 

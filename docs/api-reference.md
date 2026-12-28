@@ -1,6 +1,6 @@
 # Full API Reference
 
-Exhaustive TypeScript API reference for all packages and modules in **LocL.js v2.5.1**.
+Exhaustive TypeScript API reference for all packages and modules in **LocL.js v2.5.2**.
 
 ---
 
@@ -58,7 +58,7 @@ Dynamic type utility enforcing CLDR-valid plural categories tailored to the targ
 | `getMetadata(lang?)` | `lang?: string` | `{ language, direction, isRTL }` | Returns structured locale metadata. |
 | `getFallbackChain(lang?)`| `lang?: string` | `string[]` | Returns BCP 47 hierarchical fallback chain. |
 | `subscribe(listener)` | `(newLang, prevLang, meta) => void` | `() => void` | Subscribes to language changes. Returns unsubscribe function. |
-| `withConfig(config)` | `{ scope?, language? }` | `LocL` | Returns cached proxy instance with scoped namespace or language. |
+| `withConfig(config)` | `{ scope?, language? }` | `LocL` | Returns cached proxy instance inheriting parent scope and pinned/live language when omitted. |
 | `addResource(lang, key, value)`| `lang, key, value` | `this` | Overrides or adds a single translation key at runtime. |
 | `addResources(lang, bundle)` | `lang, bundle` | `DeepMergedLocL` | Deep-merges dictionary, returning type-evolved translator instance. |
 | `format(value, formatter, args?)` | `val, formatterName, args?` | `string` | Direct formatter execution. |
@@ -73,8 +73,8 @@ Dynamic type utility enforcing CLDR-valid plural categories tailored to the targ
 - **`<LocLHydrate state={dehydratedState} translator? />`**: Client hydration component embedding server JSON data script and synchronizing client translator resources without UI layout shift.
 - **`<Link href="..." locale? prefixStrategy? />`**: Localization-aware anchor element automatically applying routing prefix strategies.
 - **`useLocalizedPath(prefixStrategy?)`**: Hook returning a path generator function `(pathname, localeOverride?) => string`.
-- **`useTranslation(scope?, options?, customTranslator?)`**: Main translation hook with `<Suspense>` mode (`{ suspense: true }`), loader overrides, and `ready: boolean` status.
-- **`useLocL(customTranslator?)`**: Hook returning translator instance, active language, and bound translator APIs.
+- **`useTranslation(scope?, options?, customTranslator?)`**: Main translation hook with stable bound methods across renders, `<Suspense>` mode (`{ suspense: true }`), loader overrides, and `ready: boolean` status.
+- **`useLocL(customTranslator?)`**: Hook returning translator instance, live active language/direction, and stable bound translator APIs.
 - **`<Trans i18nKey="..." values? components? fallback? scope? />`**: Rich JSX component interpolation supporting strict key/param validation, attributes in tags, paired/self-closing tags, nested elements, fallbacks, and scope narrowing.
 - **`LocLRegister`**: Ambient interface for global type registration.
 
@@ -83,7 +83,7 @@ Dynamic type utility enforcing CLDR-valid plural categories tailored to the targ
 ## 4. Server Exports (`locl-js/server`)
 
 - **`createLocLServer(translator, options?)`**: Factory returning an isolated request suite (`getTranslator`, `getTranslations`, `getSyncTranslator`, `runWithLocale`, `runWithTranslator`, `getLocale`, `setLocale`).
-- **`dehydrate(translatorOrSuite?)`**: Serializes server translator state, locale, resources, and direction into a `DehydratedLocLState` payload for client hydration.
+- **`dehydrate(translatorOrSuite?)`**: Serializes server translator state, locale, resources, and direction into a `DehydratedLocLState` payload for client hydration (unwraps proxies and active `AsyncLocalStorage` stores across separate bundles).
 - **`getTranslator(scope?, options?)`**: Asynchronous request-scoped translator resolver for Server Components.
 - **`getTranslations(scope?, options?)`**: Alias of `getTranslator`.
 - **`getSyncTranslator(scope?, options?)`**: Synchronous request-scoped translator resolver.
@@ -117,7 +117,8 @@ Dynamic type utility enforcing CLDR-valid plural categories tailored to the targ
 ## 6. Developer CLI Exports (`locl-js/cli`)
 
 - **`extractKeys(options: ExtractOptions): Promise<ExtractResult>`**: Scans codebases and extracts translation keys into JSON dictionaries.
-- **`checkTranslations(options: CheckOptions): CheckResult`**: Verifies translation parity, parameter/tag matching (`lintParams: true`), missing keys, and extraneous keys in CI.
+- **`checkTranslations(options: CheckOptions): CheckResult`**: Verifies translation parity, parameter/tag matching (`lintParams: true`, using the runtime template grammar), missing keys, and extraneous keys in CI.
+- **`passesCheck(info, options: CheckOptions): boolean`**: Evaluates whether a locale result passes under the given `CheckOptions`.
 - **`translateTranslations(options: TranslateOptions): Promise<TranslateResult>`**: Programmatically triggers automated AI and machine translation for missing keys (DeepL, OpenAI, Google, Ollama).
 - **`maskTokens(text: string): { masked: string, tokens: string[] }`**: Shields variable tokens (`{name}`) and XML/JSX tags (`<bold>`) as `__LOCL_TOK_N__` before sending to translation APIs.
 - **`unmaskTokens(text: string, tokens: string[]): string`**: Restores shielded tokens into translated strings.

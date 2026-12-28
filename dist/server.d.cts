@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { L as LocL, S as ScopeType, T as TranslationObjectFor, I as InterpolationOptions, N as NestedKeyOf, P as PluralKeys, a as TArgs, b as TResult, c as Language, D as Direction, d as LocaleMetadata } from './LocL-Dnobyznm.cjs';
+import { a as LocL, S as ScopeType, T as TranslationObjectFor, I as InterpolationOptions, N as NestedKeyOf, P as PluralKeys, c as TArgs, d as TResult, e as Language, D as Direction, f as LocaleMetadata } from './LocL-D9f2SKDV.cjs';
 export { H as HreflangLink, c as createI18nMiddleware, g as getHreflangLinks, h as handleI18nRouting, r as resolveRouteLocale } from './middleware-DHb1prPZ.cjs';
 
 /**

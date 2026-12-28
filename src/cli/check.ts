@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { flattenDictionary, unflattenDictionary } from "../index.js";
+import { compileTemplate } from "../template.js";
 
 export interface ParamMismatch {
   key: string;
@@ -43,11 +44,23 @@ export interface CheckResult {
   locales: Record<string, CheckLocaleResult>;
 }
 
-function extractTemplateTokens(str: any): string[] {
-  if (typeof str !== "string") { return []; }
-  const matches = str.match(/\{+([^{}|,]+)(?:[^{}]*)\}+/g);
-  if (!matches) { return []; }
-  return Array.from(new Set(matches.map((m) => m.replace(/^[{}]+|[{}]+$/g, "").split(/[,|]/)[0].trim()))).sort();
+function extractTemplateTokens(value: unknown): string[] {
+  if (typeof value !== "string") { return []; }
+  const names = new Set<string>();
+  const pending = [value];
+  while (pending.length) {
+    for (const chunk of compileTemplate(pending.pop()!)) {
+      if (chunk.type === "var") {
+        names.add(chunk.name.split(",", 1)[0].trim());
+      } else if (chunk.type === "select" || chunk.type === "plural") {
+        names.add(chunk.field);
+        for (const text of Object.values(chunk.cases)) {
+          if (text.includes("{")) { pending.push(text); }
+        }
+      }
+    }
+  }
+  return Array.from(names).sort();
 }
 function extractXmlTags(str: any): string[] {
   if (typeof str !== "string") { return []; }
@@ -56,7 +69,14 @@ function extractXmlTags(str: any): string[] {
   return Array.from(new Set(matches.map((t) => t.replace(/\s+[^>]*\/?/, "").replace(/[<>/]/g, "")))).sort();
 }
 
-export function checkTranslations(options: CheckOptions = {}): CheckResult {
+export function passesCheck(info: Required<CheckLocaleResult>, options: CheckOptions): boolean {
+  if (info.missing.length) { return false; }
+  if (options.strict && (info.extraneous.length || info.empty.length)) { return false; }
+  if (options.lintParams && (info.paramMismatches.length || info.tagMismatches.length)) { return false; }
+  return true;
+}
+
+export function checkTranslations(options: CheckOptions = {}) {
   const localesDir = options.localesDir ?? "locales";
   const baseLang = options.baseLang ?? "en";
   const basePath = path.join(localesDir, `${baseLang}.json`);
@@ -75,8 +95,12 @@ export function checkTranslations(options: CheckOptions = {}): CheckResult {
     if (f.startsWith(".") || f.includes(".compiled.")) { return false; }
     return true;
   });
-  const locales: Record<string, CheckLocaleResult> = {};
-  let overallSuccess = true;
+  const locales: Record<string, Required<CheckLocaleResult>> = {};
+  const baseEntries = baseKeys.map(key => ({
+    key,
+    baseParams: extractTemplateTokens(flatBase[key]),
+    baseTags: extractXmlTags(flatBase[key])
+  }));
 
   for (const file of entries) {
     const lang = file.replace(/\.json$/, "");
@@ -107,28 +131,16 @@ export function checkTranslations(options: CheckOptions = {}): CheckResult {
     const paramMismatches: ParamMismatch[] = [];
     const tagMismatches: TagMismatch[] = [];
 
-    for (const k of baseKeys) {
-      const baseParams = extractTemplateTokens(flatBase[k]);
+    for (const { key: k, baseParams, baseTags } of baseEntries) {
       const targetParams = extractTemplateTokens(flatTarget[k]);
       if (baseParams.join(",") !== targetParams.join(",")) {
         paramMismatches.push({ key: k, baseParams, targetParams });
       }
 
-      const baseTags = extractXmlTags(flatBase[k]);
       const targetTags = extractXmlTags(flatTarget[k]);
       if (baseTags.join(",") !== targetTags.join(",")) {
         tagMismatches.push({ key: k, baseTags, targetTags });
       }
-    }
-
-    if (missing.length > 0 && !options.fix) {
-      overallSuccess = false;
-    }
-    if (options.strict && (extraneous.length > 0 || empty.length > 0)) {
-      overallSuccess = false;
-    }
-    if (options.lintParams && (paramMismatches.length > 0 || tagMismatches.length > 0)) {
-      overallSuccess = false;
     }
 
     locales[lang] = {
@@ -143,9 +155,9 @@ export function checkTranslations(options: CheckOptions = {}): CheckResult {
   }
 
   return {
-    success: overallSuccess,
+    success: Object.values(locales).every(info => passesCheck(info, options)),
     baseLang,
     totalBaseKeys: baseKeys.length,
     locales
-  };
+  } satisfies CheckResult;
 }

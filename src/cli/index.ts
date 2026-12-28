@@ -1,5 +1,5 @@
 import { extractKeys, type ExtractOptions, type ExtractResult } from "./extract.js";
-import { checkTranslations, type CheckOptions, type CheckResult } from "./check.js";
+import { checkTranslations, passesCheck, type CheckOptions, type CheckResult } from "./check.js";
 import { compileTranslations, type CompileOptions, type CompileResult } from "./compile.js";
 import { getTranslationStatus, type StatusOptions, type StatusResult } from "./status.js";
 import { translateTranslations, maskTokens, unmaskTokens, translateBatchWithProvider, type TranslateOptions, type TranslateResult, type TranslationProvider } from "./translate.js";
@@ -36,6 +36,7 @@ Options:
   --fix            Auto-adds missing keys to secondary languages
   --force          Forces re-translation of existing keys
   --strict         Fails if extraneous or empty keys are found
+  --lint-params    Check interpolation, ICU parameters and markup tags
   --clean          Removes orphaned keys from translation file
   --dry-run        Runs extraction/translation without writing to disk
   --flat           Generates single-level dot keys
@@ -45,7 +46,7 @@ Options:
   }
 
   if (command === "--version" || command === "-v") {
-    console.log("2.5.1");
+    console.log("2.5.2");
     return 0;
   }
 
@@ -83,25 +84,35 @@ Options:
     }
 
     if (command === "check") {
-      const res = checkTranslations({
+      const lintParams = hasFlag("--lint-params") || hasFlag("--lint");
+      const options = {
         localesDir,
         baseLang,
         fix: hasFlag("--fix"),
         strict: hasFlag("--strict"),
-        lintParams: hasFlag("--lint-params") || hasFlag("--lint")
-      });
+        lintParams
+      };
+      const res = checkTranslations(options);
 
       console.log(`\nLocL Parity Report (Base: ${res.baseLang}, ${res.totalBaseKeys} keys):`);
       for (const [lang, info] of Object.entries(res.locales)) {
-        const status = info.missing.length === 0 ? "✔ OK" : `✖ ${info.missing.length} missing`;
+        const status = passesCheck(info, options) ? "✔ OK" : "✖ Failed";
         console.log(`  • [${lang}] ${status} (${info.total} keys, ${info.extraneous.length} extra, ${info.empty.length} empty)`);
         if (info.missing.length > 0) {
           console.log(`    Missing: ${info.missing.slice(0, 5).join(", ")}${info.missing.length > 5 ? "..." : ""}`);
         }
+        if (lintParams) {
+          for (const { key, baseParams, targetParams } of info.paramMismatches) {
+            console.log(`    Parameters in ${key}: expected [${baseParams.join(", ")}], got [${targetParams.join(", ")}]`);
+          }
+          for (const { key, baseTags, targetTags } of info.tagMismatches) {
+            console.log(`    Tags in ${key}: expected [${baseTags.join(", ")}], got [${targetTags.join(", ")}]`);
+          }
+        }
       }
 
       if (!res.success) {
-        console.error("\n❌ [LocL] Parity check failed. Use --fix or 'locl translate' to automatically backfill missing keys.");
+        console.error("\n❌ [LocL] Parity check failed.");
         return 1;
       }
       console.log("\n✔ [LocL] All language dictionaries are in parity.");

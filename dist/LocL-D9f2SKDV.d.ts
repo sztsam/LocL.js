@@ -392,6 +392,7 @@ interface LocLConfig<T extends Record<string, any>, Fallback extends keyof T & s
  */
 declare class LocL<T extends Record<string, any>, Fallback extends keyof T & string, S extends ScopeType<T, Fallback> = undefined, F extends Record<string, Formatter> = {}, UseDefaultFormatter extends boolean = true, StrictParams extends boolean = true> {
     private readonly rootInstance;
+    private readonly pinnedLanguage?;
     private config;
     private resources;
     private language;
@@ -431,7 +432,7 @@ declare class LocL<T extends Record<string, any>, Fallback extends keyof T & str
      * @param {Language<T>} [config.language] - The language to use.
      * @returns A new proxy `LocL` instance.
      */
-    withConfig<N extends ScopeType<T, Fallback>>(config: {
+    withConfig<N extends ScopeType<T, Fallback> = S>(config: {
         scope?: N;
         language?: Language<T>;
     }): LocL<T, Fallback, N, F, UseDefaultFormatter, StrictParams>;
@@ -574,11 +575,9 @@ declare class LocL<T extends Record<string, any>, Fallback extends keyof T & str
      */
     setPseudoLocalization(options: boolean | PseudoLocalizationOptions): void;
     private evaluateTemplate;
-    private compileTemplateIntoChunks;
     private evaluateVariableChunk;
     private evaluateSelectChunk;
     private evaluateInlinePluralChunk;
-    private parseSelectCases;
     private resolvePluralKey;
     private validateSupportedLanguage;
     private buildLanguageScopeCacheKey;
@@ -598,4 +597,4 @@ declare class LocL<T extends Record<string, any>, Fallback extends keyof T & str
     private isUnsafeObjectKey;
 }
 
-export { type Direction as D, type EnforceParity as E, type FormatOptions as F, type InterpolationOptions as I, LocL as L, type NestedKeyOf as N, type PluralKeys as P, type ResourceLoader as R, type ScopeType as S, type TranslationObjectFor as T, type Unsubscribe as U, type TArgs as a, type TResult as b, type Language as c, type LocaleMetadata as d, type IsEmptyParams as e, type PluralParamsFor as f, type ParamsFor as g, type PathValue as h, type PluralKeyForms as i, type Formatter as j, type LocLConfig as k, type LangWithPlurals as l, type Scope as m };
+export { type Direction as D, type EnforceParity as E, type Formatter as F, type InterpolationOptions as I, type LocLConfig as L, type NestedKeyOf as N, type PluralKeys as P, type ResourceLoader as R, type ScopeType as S, type TranslationObjectFor as T, type Unsubscribe as U, LocL as a, type LangWithPlurals as b, type TArgs as c, type TResult as d, type Language as e, type LocaleMetadata as f, type IsEmptyParams as g, type PluralParamsFor as h, type ParamsFor as i, type PathValue as j, type Scope as k, type PluralKeyForms as l, type FormatOptions as m };

@@ -153,7 +153,7 @@ export function Trans<
     getSnapshot
   );
 
-  const scopeKey = Array.isArray(scope) ? scope.join("|") : scope;
+  const scopeKey = JSON.stringify(scope);
 
   const scopedTranslator = useMemo<LocL<T, Fallback, S> | null>(() => {
     if (!activeTranslator) { return null; }

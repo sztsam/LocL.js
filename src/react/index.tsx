@@ -51,12 +51,20 @@ export type TranslatorApi<
   S extends ScopeType<T, Fallback>
 > = Pick<LocL<T, Fallback, S>, "t" | "tt" | "plural" | "ordinal" | "rich" | "format" | "get" | "getObj" | "getDirection" | "isRTL" | "getMetadata">;
 
+type BoundMethods<T extends Record<string, any>, Fallback extends keyof T & string, S extends ScopeType<T, Fallback>> =
+  Omit<UseLocLResult<T, Fallback, S>, "translator" | "language" | "direction">;
+const methodCache = new WeakMap<object, BoundMethods<any, any, any>>();
+
 function bindApi<
   T extends Record<string, any>,
   Fallback extends keyof T & string,
   S extends ScopeType<T, Fallback>
->(translator: LocL<T, Fallback, S, any, any>): TranslatorApi<T, Fallback, S> {
-  return {
+>(translator: LocL<T, Fallback, S, any, any>): BoundMethods<T, Fallback, S> {
+  const cached = methodCache.get(translator);
+  if (cached) { return cached as BoundMethods<T, Fallback, S>; }
+  const methods: BoundMethods<T, Fallback, S> = {
+    changeLanguage: (lang) => translator.changeLanguage(lang),
+    getLanguage: () => translator.getLanguage(),
     t: translator.t.bind(translator) as LocL<T, Fallback, S>["t"],
     tt: translator.tt.bind(translator) as LocL<T, Fallback, S>["tt"],
     plural: translator.plural.bind(translator) as LocL<T, Fallback, S>["plural"],
@@ -69,19 +77,16 @@ function bindApi<
     isRTL: translator.isRTL.bind(translator) as LocL<T, Fallback, S>["isRTL"],
     getMetadata: translator.getMetadata.bind(translator) as LocL<T, Fallback, S>["getMetadata"]
   };
+  methodCache.set(translator, methods);
+  return methods;
 }
 
 function useTranslatorSubscription(translator: LocL<any, any, any, any, any>): void {
-  const getSnapshot = () =>
-    typeof translator.getVersion === "function"
-      ? translator.getVersion()
-      : translator.getLanguage?.() || "";
-
-  useSyncExternalStore(
-    (onStoreChange) => translator.subscribe(onStoreChange),
-    getSnapshot,
-    getSnapshot
-  );
+  const subscribe = useMemo(() => (onStoreChange: () => void) => translator.subscribe(onStoreChange), [translator]);
+  const getSnapshot = () => typeof translator.getVersion === "function"
+    ? translator.getVersion()
+    : translator.getLanguage?.() || "";
+  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 function toResult<
@@ -92,8 +97,6 @@ function toResult<
   return {
     translator,
     language: translator.getLanguage() as Language<T>,
-    changeLanguage: (lang: Language<T>) => translator.changeLanguage(lang),
-    getLanguage: () => translator.getLanguage() as Language<T>,
     direction: translator.getDirection(),
     ...bindApi<T, Fallback, S>(translator)
   };
@@ -173,7 +176,7 @@ function useScopedTranslation<
 ): UseTranslationResult<T, Fallback, S> {
   const { translator, language } = base;
 
-  const scopeKey = Array.isArray(scope) ? scope.join("|") : scope;
+  const scopeKey = JSON.stringify(scope);
   const scopes: (string | undefined)[] = Array.isArray(scope)
     ? scope
     : (typeof scope === "string" ? [scope] : [undefined]);
@@ -189,7 +192,7 @@ function useScopedTranslation<
       const pendingScopes = scopes.filter((s) => !translator.isLoaded(language, s));
       if (pendingScopes.length > 0) {
         Promise.all(pendingScopes.map((s) => translator.load(language, s, options?.loader))).catch((err: any) => {
-          console.error(`[LocL] Failed to load translations for "${scopeKey}":`, err);
+          console.error(`[LocL] Failed to load translations for "${scope}":`, err);
         });
       }
     }

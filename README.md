@@ -195,13 +195,13 @@ npx locl check --fix
 
 #### Parameter & Markup Tag Linting (`--lint-params` / `--lint`)
 
-Catches runtime bugs caused by mismatched placeholders or broken markup in translations. LocL extracts all template interpolation tokens (`{name}`, `{count | number}`) and XML/JSX tags (`<bold>`, `<link>`) from the base language and verifies that secondary languages match them exactly:
+Catches runtime bugs caused by mismatched placeholders or broken markup in translations. LocL parses templates with the same runtime grammar—including nested ICU `select` and `plural` blocks—so translated literals and branch labels can vary while selectors, interpolation tokens (`{name}`, `{count | number}`), and XML/JSX tags (`<bold>`, `<link>`) must match between base and target languages:
 
 ```text
 LocL Parity Report (Base: en, 150 keys):
-  • [es] ✖ Parameter/Tag Mismatches detected:
-      Key: "welcome_message" -> Base params: ["name"], Target params: ["user"]
-      Key: "terms_agreement" -> Base tags: ["link"], Target tags: []
+  • [es] ✖ Failed (150 keys, 0 extra, 0 empty)
+    Parameters in welcome_message: expected [name], got [user]
+    Tags in terms_agreement: expected [link], got []
 ```
 
 ### 3. `locl translate` (Automated AI & Machine Translation)
@@ -1104,7 +1104,7 @@ export default async function RootLayout({
 }
 ```
 
-`dehydrate()` accepts a `LocL` translator instance, a `ServerTranslator` callable (`t`), a server suite, or automatically resolves from the default server instance.
+`dehydrate()` accepts a `LocL` translator instance (including cross-bundle proxies), a `ServerTranslator` callable (`t`), a server suite, or automatically resolves from the active `AsyncLocalStorage` context or default server instance.
 
 ---
 
@@ -1554,7 +1554,11 @@ console.log(authT.t("login")); // "Log In"
 
 // Fixed-language proxy (pinned to German regardless of global language)
 const deDashboardT = translator.withConfig({ scope: "dashboard", language: "de" });
-console.log(deDashboardT.t("welcome", { name: "Hans" })); // "Bienvenue, Hans"
+console.log(deDashboardT.t("welcome", { name: "Hans" })); // "Willkommen, Hans"
+
+// Chained proxies inherit parent scope and pinned/live language when omitted
+const deDashboardCopyT = deDashboardT.withConfig({});
+console.log(deDashboardCopyT.t("welcome", { name: "Hans" })); // "Willkommen, Hans"
 
 // Combined array scopes (merges multiple namespaces)
 const multiT = translator.withConfig({ scope: ["auth", "dashboard"] });
@@ -1593,7 +1597,8 @@ console.log(multiT.t("dashboard.welcome", { name: "Alice" })); // "Welcome, Alic
 ### CLI Exports (`locl-js/cli`)
 
 - **`extractKeys(options)`**: Scans codebases and extracts translation keys into JSON dictionaries.
-- **`checkTranslations(options)`**: Verifies translation parity, parameter/tag matching (`lintParams: true`), missing keys, and extraneous keys in CI.
+- **`checkTranslations(options)`**: Verifies translation parity, parameter/tag matching (`lintParams: true`, using the runtime template grammar), missing keys, and extraneous keys in CI.
+- **`passesCheck(info, options)`**: Evaluates whether a locale result passes under the given `CheckOptions`.
 - **`translateTranslations(options)`**: Programmatically triggers automated AI and machine translation for missing keys (DeepL, OpenAI, Google, Ollama).
 - **`maskTokens(text)`**: Shields variable tokens (`{name}`) and XML/JSX tags (`<bold>`) as `__LOCL_TOK_N__` before sending to translation APIs.
 - **`unmaskTokens(text, tokens)`**: Restores shielded tokens into translated strings.
@@ -1609,8 +1614,8 @@ console.log(multiT.t("dashboard.welcome", { name: "Alice" })); // "Welcome, Alic
 - **`LocLHydrate`**: Client hydration component embedding server JSON data script and synchronizing client translator resources without UI layout shift.
 - **`Link`**: Localization-aware anchor element automatically applying routing prefix strategies.
 - **`useLocalizedPath(prefixStrategy?)`**: Hook returning a path generator function `(pathname, localeOverride?) => string`.
-- **`useTranslation(scope?, options?, customTranslator?)`**: Translation hook with scope support, `<Suspense>` mode (`{ suspense: true }`), loader overrides, `ordinal()`, and `ready: boolean` status.
-- **`useLocL(customTranslator?)`**: Hook returning translator instance, active language, and bound translator APIs.
+- **`useTranslation(scope?, options?, customTranslator?)`**: Translation hook with stable bound methods across renders, scope support, `<Suspense>` mode (`{ suspense: true }`), loader overrides, `ordinal()`, and `ready: boolean` status.
+- **`useLocL(customTranslator?)`**: Hook returning translator instance, live active language/direction, and stable bound translator APIs.
 - **`<Trans />`**: Rich JSX component interpolation supporting strict key/param validation, attributes in tags, paired/self-closing tags, nested elements, fallbacks, and scope narrowing.
 - **`LocLRegister`**: Ambient interface for global type registration.
 
