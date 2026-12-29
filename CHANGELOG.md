@@ -2,6 +2,27 @@
 
 All notable changes to **LocL.js** are documented here.
 
+## [2.5.3] — 2026-12-29
+
+Drop-in, backwards-compatible runtime performance release. No public API changes or migrations required.
+
+### Performance
+
+- **Compiled Key Plans & Fast-Path Lookup (`src/LocL.ts`)**:
+  - Added compiled key path plans (`KeyPlan` / `PathStep`) with cached fallback chains, prefix/segment traversal, and suffix-key tables to eliminate repeated `split(".")`, `slice()`, and `join(".")` allocations on every lookup.
+  - Added lazy translation view creation (`translationView`) on `withConfig()` proxies to avoid repeated `Proxy` traps on reused scoped/pinned translators, plus simplified `pinned::` cache keys and cached scope lookup keys.
+  - Optimized plural suffix resolution (`probeSuffixes`) with cached `NO_SUFFIX` / exact-key tracking so non-plural keys passing `{ count }` avoid unnecessary fallback probes while keeping live getters, ordinals, decimal exact keys, and `devMode` diagnostics accurate.
+- **Template Evaluation (`src/template.ts`, `src/LocL.ts`)**:
+  - Streamlined compiled template evaluation and cached locale-specific `Intl` lookups while keeping dotted-key precedence and live resource reads intact.
+- **Reusable Built-in Formatters (`src/formatters.ts`)**:
+  - Added `reuseFormatter()` to reuse the last-configured `Intl` formatter instance per built-in formatter without retaining formatted user values, keeping the previous entry intact if `Intl` rejects an option.
+- **Tests (`test/formatters.test.ts`, `test/runtime-cache.test.ts`)**:
+  - Added coverage for formatter reuse/error recovery, pinned vs inherited language isolation under resource updates, live exact-key getters, fractional counts, dotted prefixes, and uncached `devMode` namespace diagnostics.
+
+### Benchmarks
+
+Published benchmarks comparing LocL against other JavaScript/TypeScript i18n libraries are available in [i18n-benchmarks](https://github.com/sztsam/i18n-benchmarks).
+
 ## [2.5.2] — 2026-12-28
 
 ### Fixed

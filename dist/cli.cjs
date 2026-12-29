@@ -209,7 +209,7 @@ var import_node_path2 = __toESM(require("path"), 1);
 // src/template.ts
 function compileTemplate(text, accent) {
   const formatLit = (str) => {
-    const unescaped = str.replace(/\\([{}])/g, "$1");
+    const unescaped = !str.includes("\\") ? str : str.replace(/\\([{}])/g, "$1");
     return accent ? accent(unescaped) : unescaped;
   };
   const chunks = [];
@@ -242,6 +242,12 @@ function compileTemplate(text, accent) {
           if (inner.startsWith("{") && inner.endsWith("}")) {
             inner = inner.slice(1, -1);
           }
+          lastIndex = i + 1;
+          start = -1;
+          if (!inner.includes(",") && !inner.includes("|")) {
+            chunks.push({ type: "var", name: inner.trim(), raw, formatters: [] });
+            continue;
+          }
           const selectMatch = inner.match(/^\s*([^,]+),\s*select\s*,\s*([\s\S]+)$/);
           if (selectMatch) {
             const field = selectMatch[1].trim();
@@ -272,8 +278,6 @@ function compileTemplate(text, accent) {
               chunks.push({ type: "var", name, raw, formatters });
             }
           }
-          lastIndex = i + 1;
-          start = -1;
         }
       }
     }

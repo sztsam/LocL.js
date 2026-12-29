@@ -1,6 +1,6 @@
 {
   "name": "locl-js",
-  "version": "2.5.2",
+  "version": "2.5.3",
   "description": "Ultra-fast, lightweight TypeScript internationalization (i18n) library with React bindings, React Server Components (RSC) support, and drop-in i18next compatibility.",
   "license": "MIT",
   "author": "Sztrida Sámuel <sztsam@gmail.com>",
@@ -133,6 +133,7 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "test": "jest --coverage",
+    "test:editor": "node test/editor.mjs",
     "i18n:extract": "locl extract",
     "i18n:check": "locl check",
     "i18n:status": "locl status",

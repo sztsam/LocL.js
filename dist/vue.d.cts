@@ -1,4 +1,4 @@
-import { a as LocL, l as PluralKeyForms, P as PluralKeys, I as InterpolationOptions, m as FormatOptions, h as PluralParamsFor, g as IsEmptyParams, i as ParamsFor, j as PathValue, e as Language } from './LocL-D9f2SKDV.cjs';
+import { a as LocL, l as PluralKeyForms, P as PluralKeys, I as InterpolationOptions, m as FormatOptions, h as PluralParamsFor, g as IsEmptyParams, i as ParamsFor, j as PathValue, e as Language } from './LocL-BW72deUP.cjs';
 
 interface VueStoreLike<T> {
     value: T;

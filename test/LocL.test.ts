@@ -492,27 +492,15 @@ describe('initLocL', () => {
     warnSpy.mockRestore();
   });
 
-  it('should cover findNestedValue early returns', () => {
+  it("resolves inherited values and stops traversal at null or primitive nodes", () => {
+    const child = Object.create({ inheritedProp: "from-prototype" });
     const translator = initLocL({
-      resources,
-      fallbackLanguage: 'en',
+      resources: { en: { child, empty: null, text: "literal" } }, fallbackLanguage: "en"
     });
-    // @ts-expect-error
-    expect(translator.findNestedValue(['a'], null)).toBeUndefined();
-    // @ts-expect-error
-    expect(translator.findNestedValue(['a'], 'string')).toBeUndefined();
-    // @ts-expect-error
-    expect(translator.findNestedValue(['missing'], {})).toBeUndefined();
-
-    // findNestedValue loops - reached via empty array
-    // @ts-expect-error
-    expect(translator.findNestedValue([], { a: 1 })).toEqual({ a: 1 });
-
-    // property accessed through prototype inheritance (first in tree && !hasOwnProperty)
-    const protoObj = { inheritedProp: "from-prototype" };
-    const childObj = Object.create(protoObj);
-    // @ts-expect-error
-    expect(translator.findNestedValue(["inheritedProp"], childObj)).toBe("from-prototype");
+    expect(translator.tt("empty.a")).toBe("empty.a");
+    expect(translator.tt("text.a")).toBe("text.a");
+    expect(translator.tt("missing")).toBe("missing");
+    expect(translator.tt("child.inheritedProp")).toBe("from-prototype");
   });
 
   it('should cover applyNamedFormatter missing formatter warning', () => {
@@ -1131,9 +1119,9 @@ describe('initLocL', () => {
 
     // chunk.type === "select"
     // @ts-expect-error
-    translator.templateCache.set("raw::unknown_chunk_type", [{ type: "unknown" }]);
+    translator.templateCache.set("{unknown_chunk_type}", [{ type: "unknown" }]);
     // @ts-expect-error
-    expect(translator.evaluateTemplate("unknown_chunk_type")).toBe("");
+    expect(translator.evaluateTemplate("{unknown_chunk_type}")).toBe("");
   });
 
   it("should cover formatter returning undefined fallback to token.raw", () => {

@@ -1,4 +1,4 @@
-import { a as LocL } from './LocL-D9f2SKDV.js';
+import { a as LocL } from './LocL-BW72deUP.js';
 export { H as HreflangLink, I as I18nRoutingOptions, P as PrefixStrategy, R as RouteResolution, c as createI18nMiddleware, f as formatCookieHeader, g as getHreflangLinks, a as getLocalizedPath, h as handleI18nRouting, r as resolveRouteLocale } from './middleware-DHb1prPZ.js';
 
 type DetectorType = "querystring" | "cookie" | "localStorage" | "sessionStorage" | "navigator" | "htmlTag" | (string & {});
