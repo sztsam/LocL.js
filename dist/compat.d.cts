@@ -1,4 +1,4 @@
-import { a as LocL, T as TranslationObjectFor, P as PluralKeys, N as NestedKeyOf, g as IsEmptyParams, I as InterpolationOptions, h as PluralParamsFor, i as ParamsFor, j as PathValue, D as Direction } from './LocL-D9f2SKDV.cjs';
+import { a as LocL, T as TranslationObjectFor, P as PluralKeys, N as NestedKeyOf, g as IsEmptyParams, I as InterpolationOptions, h as PluralParamsFor, i as ParamsFor, j as PathValue, D as Direction } from './LocL-BW72deUP.cjs';
 import { DefaultResources, DefaultFallback } from './react.cjs';
 import 'react';
 import './middleware-DHb1prPZ.cjs';

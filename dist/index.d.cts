@@ -1,5 +1,5 @@
-import { S as ScopeType, F as Formatter, L as LocLConfig, a as LocL, E as EnforceParity } from './LocL-D9f2SKDV.cjs';
-export { b as LangWithPlurals } from './LocL-D9f2SKDV.cjs';
+import { S as ScopeType, F as Formatter, L as LocLConfig, a as LocL, E as EnforceParity } from './LocL-BW72deUP.cjs';
+export { b as LangWithPlurals } from './LocL-BW72deUP.cjs';
 
 interface RemoteLoaderStorage {
     getItem: (key: string) => string | null | Promise<string | null>;

@@ -1,5 +1,5 @@
 import React, { ReactElement, ReactNode } from 'react';
-import { S as ScopeType, N as NestedKeyOf, T as TranslationObjectFor, P as PluralKeys, h as PluralParamsFor, g as IsEmptyParams, i as ParamsFor, j as PathValue, I as InterpolationOptions, a as LocL, D as Direction, e as Language, R as ResourceLoader, k as Scope } from './LocL-D9f2SKDV.js';
+import { S as ScopeType, N as NestedKeyOf, T as TranslationObjectFor, P as PluralKeys, h as PluralParamsFor, g as IsEmptyParams, i as ParamsFor, j as PathValue, I as InterpolationOptions, a as LocL, D as Direction, e as Language, R as ResourceLoader, k as Scope } from './LocL-BW72deUP.js';
 import { P as PrefixStrategy } from './middleware-DHb1prPZ.js';
 
 type TransKey<T extends Record<string, any> = DefaultResources, Fallback extends keyof T & string = DefaultFallback<T>, S extends ScopeType<T, Fallback> = undefined> = (NestedKeyOf<TranslationObjectFor<S, T, Fallback>> | PluralKeys<S, T, Fallback>) & string;

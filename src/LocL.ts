@@ -24,6 +24,42 @@ const RTL_PRIMARY_LANGUAGES = new Set([
 
 const MAX_TEMPLATE_CACHE = 1000;
 const MAX_SCOPE_CACHE = 500;
+const MAX_KEY_PLANS = 1000;
+const PLURAL_CATEGORIES = ["zero", "one", "two", "few", "many", "other"] as const;
+const NO_SUFFIX = Symbol();
+const MISSING_PLURAL = Symbol();
+const PLURAL_SUFFIX = /_(?:zero|one|two|few|many|other)$/;
+
+interface PathStep {
+  key: string;
+  first: string;
+  unsafe: boolean;
+  prefixes?: string[];
+  next?: PathStep;
+  suffixKeys?: string[];
+  exact?: string;
+  exactKey?: string;
+}
+
+interface KeyPlan {
+  path: PathStep;
+  suffixes?: Record<string, PathStep>;
+  isSuffix?: boolean;
+}
+
+interface LookupCache {
+  chain?: string[];
+  scopeKeys?: Map<string, string>;
+}
+
+function trimCache(cache: Map<string, unknown>, limit: number) {
+  if (cache.size < limit) { return; }
+  let remaining = limit / 5;
+  for (const key of cache.keys()) {
+    cache.delete(key);
+    if (--remaining === 0) { break; }
+  }
+}
 
 /**
  * Configuration for the LocL instance.
@@ -86,16 +122,18 @@ export class LocL<
   private scope?: S;
   private formatters: EffectiveFormatters<F, UseDefaultFormatter>;
   private cache: Map<string, object | LocL<T, Fallback, any, any, any, any> | undefined> = new Map();
+  private readonly lookupCache: LookupCache = {};
+  private keyPlans?: Map<string, KeyPlan>;
   private templateCache: Map<string, TemplateChunk[]> = new Map();
-  private proxyCache = new WeakMap<object, any>();
-  private pluralRulesCache = new Map<string, Intl.PluralRules>();
-  private dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
-  private numberFormatCache = new Map<string, Intl.NumberFormat>();
+  private proxyCache?: WeakMap<object, any>;
+  private pluralRulesCache?: Map<string, { rules: Intl.PluralRules; small: string[] }>;
+  private dateTimeFormatCache?: Map<string, Intl.DateTimeFormat>;
+  private numberFormatCache?: Map<string, { format: Intl.NumberFormat; small: string[] }>;
   private subscribers: Set<Subscriber<T>> = new Set();
   private loader?: ResourceLoader;
-  private loadedNamespaces: Set<string> = new Set();
-  private loadedLanguages: Set<string> = new Set();
-  private loadingPromises: Map<string, Promise<void>> = new Map();
+  private loadedNamespaces?: Set<string>;
+  private loadedLanguages?: Set<string>;
+  private loadingPromises?: Map<string, Promise<void>>;
   private version: number = 0;
   private pseudoOptions?: PseudoLocalizationOptions;
 
@@ -139,14 +177,32 @@ export class LocL<
     const root = this.rootInstance;
     const pinnedLanguage = config.language ?? this.pinnedLanguage;
     const requestedScope = config.scope ?? this.scope;
-    const scope = Array.isArray(requestedScope) ? requestedScope.slice() : requestedScope;
-    const cacheKey = `proxy::${JSON.stringify([pinnedLanguage, scope])}`;
-    if (root.cache.has(cacheKey)) {
-      return root.cache.get(cacheKey) as LocL<T, Fallback, N, F, UseDefaultFormatter, StrictParams>;
+    const cacheKey = !root.config.useCache ? undefined
+      : requestedScope === undefined && pinnedLanguage !== undefined
+        ? "pinned::" + pinnedLanguage
+        : `proxy::${JSON.stringify([pinnedLanguage, requestedScope])}`;
+    const cached = cacheKey && root.cache.get(cacheKey);
+    if (cached) {
+      return cached as LocL<T, Fallback, N, F, UseDefaultFormatter, StrictParams>;
     }
-
+    const scope = Array.isArray(requestedScope) ? requestedScope.slice() : requestedScope;
+    const lookupCache: LookupCache = {};
+    let view: typeof root | undefined;
     const result = new Proxy(root, {
       get(target, prop, receiver) {
+        if (prop === "translationView") {
+          if (!lookupCache.chain) { return receiver; }
+          if (!view) {
+            if (scope) { lookupCache.scopeKeys = new Map(); }
+            view = Object.create(root, {
+              scope: { value: scope },
+              lookupCache: { value: lookupCache },
+              ...(pinnedLanguage === undefined ? {} : { language: { value: pinnedLanguage } })
+            });
+          }
+          return view;
+        }
+        if (prop === "lookupCache") { return lookupCache; }
         if (prop === "pinnedLanguage") { return pinnedLanguage; }
         if (prop === "language") { return pinnedLanguage ?? target.language; }
         if (prop === "scope") { return scope; }
@@ -177,13 +233,8 @@ export class LocL<
       }
     }) as unknown as LocL<T, Fallback, N, F, UseDefaultFormatter, StrictParams>;
 
-    if (root.config.useCache) {
-      if (root.cache.size >= MAX_SCOPE_CACHE) {
-        const keysToDelete = Array.from(root.cache.keys()).slice(0, 100);
-        for (const k of keysToDelete) {
-          root.cache.delete(k);
-        }
-      }
+    if (cacheKey) {
+      trimCache(root.cache, MAX_SCOPE_CACHE);
       root.cache.set(cacheKey, result);
     }
 
@@ -295,14 +346,14 @@ export class LocL<
   public isLoaded(lang: string = this.language, namespace?: string): boolean {
     if (namespace) {
       const key = `${lang}::${namespace}`;
-      if (this.loadedNamespaces.has(key)) { return true; }
+      if (this.loadedNamespaces?.has(key)) { return true; }
       const langObj = this.resources[lang];
       if (langObj && typeof langObj === "object") {
         return namespace.split(".").reduce((acc, k) => acc?.[k], langObj) !== undefined;
       }
       return false;
     }
-    return this.loadedLanguages.has(lang) || Object.keys(this.resources[lang] ?? {}).length > 0;
+    return this.loadedLanguages?.has(lang) || Object.keys(this.resources[lang] ?? {}).length > 0;
   }
   /**
    * Loads a full language file (e.g. `de.json`) or a namespace (e.g. `de/dashboard.json`).
@@ -312,9 +363,9 @@ export class LocL<
     if (this.isLoaded(lang, namespace)) { return; }
 
     const key = namespace ? `${lang}::${namespace}` : `${lang}::*`;
-    if (this.loadingPromises.has(key)) {
-      return this.loadingPromises.get(key);
-    }
+    const loading = this.loadingPromises ??= new Map();
+    const existing = loading.get(key);
+    if (existing) { return existing; }
 
     if (!loader) {
       throw new Error(`[LocL] No loader configured to load translations for "${lang}"${namespace ? ` ("${namespace}")` : ""}.`);
@@ -332,19 +383,19 @@ export class LocL<
           return acc[k];
         }, nested);
         this.addResources(lang, nested);
-        this.loadedNamespaces.add(key);
+        (this.loadedNamespaces ??= new Set()).add(key);
       }
       else {
         // Monolithic language file: merge directly at root of language!
         this.addResources(lang, bundle);
-        this.loadedLanguages.add(lang);
+        (this.loadedLanguages ??= new Set()).add(lang);
       }
     })();
 
-    this.loadingPromises.set(key, loadPromise);
+    loading.set(key, loadPromise);
     const settled = () => {
-      if (this.loadingPromises.get(key) === loadPromise) {
-        this.loadingPromises.delete(key);
+      if (loading.get(key) === loadPromise) {
+        loading.delete(key);
       }
     };
     loadPromise.then(settled, settled);
@@ -464,21 +515,24 @@ export class LocL<
   ): TResult<K, TranslationObjectFor<S, T, Fallback>, PluralKeys<S, T, Fallback>, StrictParams>;
   public t(key?: string, values?: any, format?: FormatOptions<F, UseDefaultFormatter>): any {
     if (!key) { return this.get(); }
-    const pluralResult = this.resolvePluralKey(key, values);
-    if (pluralResult !== undefined) {
-      if (format && format.formatter) {
-        return this.applyNamedFormatter(pluralResult, format.formatter, format.args);
-      }
-      return pluralResult;
+    const view = this.translationView;
+    const chain = view.lookupChain();
+    const message = view.getKeyPlan(key);
+    let result = view.lookupKeyWithFallback(message.path, chain);
+    if (values?.count !== undefined) {
+      message.isSuffix ??= PLURAL_SUFFIX.test(key);
+      if (!message.isSuffix) { result = view.resolvePluralKey(message, result, values, chain); }
     }
-
-    const rawTranslation = this.lookupKeyWithFallback(key);
-    const interpolated = this.evaluateTemplate(rawTranslation, values) ?? key;
-
-    if (format && format.formatter) {
-      return this.applyNamedFormatter(interpolated, format.formatter, format.args);
+    if (result === undefined) {
+      view.reportMissing(key, chain);
+      result = key;
+    } else if (result === MISSING_PLURAL) {
+      result = key;
+    } else if (typeof result === "string") {
+      result = view.evaluateTemplate(result, values);
     }
-    return interpolated;
+    result ??= key;
+    return format?.formatter ? view.applyNamedFormatter(result, format.formatter, format.args) : result;
   }
   
   /**
@@ -597,11 +651,13 @@ export class LocL<
   public get(): TranslationObjectFor<S, T, Fallback>;
   public get<K extends NestedKeyOf<TranslationObjectFor<S, T, Fallback>>>(key: K): PathValue<TranslationObjectFor<S, T, Fallback>, K> | undefined;
   public get(key?: string): any {
-    const base = this.buildScopedTranslationObject(this.language);
     if (!key) {
+      const base = this.buildScopedTranslationObject(this.language);
       return base ? this.makeReadOnly(base) : undefined;
     }
-    const val = this.lookupKeyWithFallback(key, base);
+    const chain = this.lookupChain();
+    const val = this.lookupKeyWithFallback(this.getKeyPlan(key).path, chain);
+    if (val === undefined) { this.reportMissing(key, chain); }
     return (val && typeof val === "object") ? this.makeReadOnly(val) : val;
   }
 
@@ -637,23 +693,19 @@ export class LocL<
 
   private evaluateTemplate(template: any, values?: InterpolationOptions, isNested = false): string {
     if (typeof template !== "string") { return template; }
+    if (!this.pseudoOptions?.enabled && !template.includes("{") && !template.includes("\\}")) {
+      return template;
+    }
 
-    const cacheKey = this.pseudoOptions?.enabled ? `pseudo::${template}` : `raw::${template}`;
-    let chunks = this.templateCache.get(cacheKey);
-
+    let chunks = this.templateCache.get(template);
     if (!chunks) {
       const accent = this.pseudoOptions?.enabled && this.pseudoOptions.accents !== false
         ? this.applyPseudoAccents.bind(this)
         : undefined;
       chunks = compileTemplate(template, accent);
       if (this.config.useCache) {
-        if (this.templateCache.size >= MAX_TEMPLATE_CACHE) {
-          const keysToDelete = Array.from(this.templateCache.keys()).slice(0, 200);
-          for (const k of keysToDelete) {
-            this.templateCache.delete(k);
-          }
-        }
-        this.templateCache.set(cacheKey, chunks);
+        trimCache(this.templateCache, MAX_TEMPLATE_CACHE);
+        this.templateCache.set(template, chunks);
       }
     }
 
@@ -701,8 +753,9 @@ export class LocL<
       return val !== undefined ? String(val) : chunk.raw;
     }
 
+    if (typeof val === "string") { return val; }
     if (val instanceof Date) { return this.getDateTimeFormat(this.language).format(val); }
-    if (typeof val === "number") { return this.getNumberFormat(this.language).format(val); }
+    if (typeof val === "number") { return this.formatNumber(val); }
     return String(val);
   }
 
@@ -722,118 +775,129 @@ export class LocL<
     if (exactKey in chunk.cases) {
       caseText = chunk.cases[exactKey];
     } else {
-      const category = this.getPluralRules(this.language, "cardinal").select(countForRules);
+      const category = this.selectPlural(countForRules, false);
       caseText = chunk.cases[category] ?? chunk.cases.other ?? "";
     }
 
-    if (caseText.includes("#")) {
-      const formattedNum = this.getNumberFormat(this.language).format(countForRules);
-      caseText = caseText.replace(/(^|[^\\])#/g, (_match, prefix) => `${prefix}${formattedNum}`);
-      caseText = caseText.replace(/\\#/g, "#");
+    const hash = caseText.indexOf("#");
+    if (hash !== -1) {
+      const formattedNum = this.formatNumber(countForRules);
+      if ((hash === 0 || caseText[hash - 1] !== "\\") && caseText.indexOf("#", hash + 1) === -1) {
+        caseText = caseText.slice(0, hash) + formattedNum + caseText.slice(hash + 1);
+      } else {
+        caseText = caseText.replace(/(^|[^\\])#/g, (_match, prefix) => `${prefix}${formattedNum}`);
+        caseText = caseText.replace(/\\#/g, "#");
+      }
     }
 
     return caseText.includes("{") ? this.evaluateTemplate(caseText, values, true) : caseText;
   }
 
-  private resolvePluralKey(key: string, values?: InterpolationOptions): string | undefined {
-    if (values?.count !== undefined && !key.match(/_(zero|one|two|few|many|other)$/) && !key.match(/_ordinal_(zero|one|two|few|many|other)$/)) {
-      const isOrdinal = Boolean(values.ordinal || values.type === "ordinal");
-      const pluralType: "cardinal" | "ordinal" = isOrdinal ? "ordinal" : "cardinal";
-      const exactKey = `=${values.count}`;
-      const baseValue = this.lookupKeyWithFallback(key);
+  private resolvePluralKey(message: KeyPlan, base: any, values: InterpolationOptions, chain: string[]): any {
+    const count = values.count!;
+    const ordinal = Boolean(values.ordinal || values.type === "ordinal");
+    const key = message.path.key;
+    const exact = `=${count}`;
+    let other: any;
+    if (base && typeof base === "object") {
+      const forms = ordinal && base.ordinal && typeof base.ordinal === "object" ? base.ordinal : base;
+      if (exact in forms) { return forms[exact]; }
+      if (count === 0 && "zero" in forms) { return forms.zero; }
+      const category = this.selectPlural(count, ordinal);
+      if (category in forms) { return forms[category]; }
+      other = forms.other;
+    } else {
+      const suffix = (suffix: string) => {
+        if (ordinal) {
+          const value = this.lookupSuffix(message, "ordinal_" + suffix, chain);
+          if (value !== undefined) { return value; }
+        }
+        return this.lookupSuffix(message, suffix, chain);
+      };
 
-      // Plural Objects: { "=0": "...", one: "...", other: "..." } or nested { ordinal: { ... } }
-      if (baseValue && typeof baseValue === "object") {
-        const target = (isOrdinal && baseValue.ordinal && typeof baseValue.ordinal === "object")
-          ? baseValue.ordinal
-          : baseValue;
-
-        if (exactKey in target) {
-          return this.evaluateTemplate(target[exactKey], values);
-        }
-        if (values.count === 0 && "zero" in target) {
-          return this.evaluateTemplate(target.zero, values);
-        }
-        const category = this.getPluralRules(this.language, pluralType).select(values.count);
-        if (category in target) {
-          return this.evaluateTemplate(target[category], values);
-        }
-        if ("other" in target) {
-          this.config.onMissingKey?.(key, this.language, this.getFallbackChain(this.language));
-          this.config.devMode && console.warn(`[LocL] Missing plural: "${key}" in "${this.language}"`);
-          return this.evaluateTemplate(target.other, values);
-        }
-        this.config.onMissingKey?.(key, this.language, this.getFallbackChain(this.language));
-        this.config.devMode && console.warn(`[LocL] Missing plural: "${key}" in "${this.language}"`);
-        return key;
+      let value: unknown;
+      if (ordinal || exact.includes(".") || this.config.devMode) {
+        value = suffix(exact);
+        if (value !== undefined) { return value; }
+        if (!ordinal && this.probeSuffixes(message, chain) === NO_SUFFIX) { return base; }
+      } else {
+        value = this.probeSuffixes(message, chain, exact);
+        if (value === NO_SUFFIX) { return base; }
+        if (value !== undefined) { return value; }
       }
-
-      // Plural Suffixes: messages_=0, messages_ordinal_one, messages_one, messages_other
-      if (isOrdinal) {
-        const exactOrdinalSuffix = this.lookupKeyWithFallback(`${key}_ordinal_${exactKey}`);
-        if (exactOrdinalSuffix !== undefined) {
-          return this.evaluateTemplate(exactOrdinalSuffix, values);
-        }
+      if (count === 0) {
+        value = suffix("zero");
+        if (value !== undefined) { return value; }
       }
-      const exactSuffixValue = this.lookupKeyWithFallback(`${key}_${exactKey}`);
-      if (exactSuffixValue !== undefined) {
-        return this.evaluateTemplate(exactSuffixValue, values);
-      }
-
-      if (values.count === 0) {
-        if (isOrdinal) {
-          const zeroOrdinalSuffix = this.lookupKeyWithFallback(`${key}_ordinal_zero`);
-          if (zeroOrdinalSuffix !== undefined) {
-            return this.evaluateTemplate(zeroOrdinalSuffix, values);
-          }
-        }
-        const zeroSuffixValue = this.lookupKeyWithFallback(`${key}_zero`);
-        if (zeroSuffixValue !== undefined) {
-          return this.evaluateTemplate(zeroSuffixValue, values);
-        }
-      }
-
-      const category = this.getPluralRules(this.language, pluralType).select(values.count);
-      if (isOrdinal) {
-        const categoryOrdinalSuffix = this.lookupKeyWithFallback(`${key}_ordinal_${category}`);
-        if (categoryOrdinalSuffix !== undefined) {
-          return this.evaluateTemplate(categoryOrdinalSuffix, values);
-        }
-      }
-      const categorySuffixValue = this.lookupKeyWithFallback(`${key}_${category}`);
-      if (categorySuffixValue !== undefined) {
-        return this.evaluateTemplate(categorySuffixValue, values);
-      }
-
-      if (isOrdinal) {
-        const otherOrdinalSuffix = this.lookupKeyWithFallback(`${key}_ordinal_other`);
-        if (otherOrdinalSuffix !== undefined) {
-          this.config.onMissingKey?.(key, this.language, this.getFallbackChain(this.language));
-          this.config.devMode && console.warn(`[LocL] Missing plural: "${key}" in "${this.language}"`);
-          return this.evaluateTemplate(otherOrdinalSuffix, values);
-        }
-      }
-      const otherSuffixValue = this.lookupKeyWithFallback(`${key}_other`);
-      if (otherSuffixValue !== undefined) {
-        this.config.onMissingKey?.(key, this.language, this.getFallbackChain(this.language));
-        this.config.devMode && console.warn(`[LocL] Missing plural: "${key}" in "${this.language}"`);
-        return this.evaluateTemplate(otherSuffixValue, values);
-      }
-
-      const anySuffixExists = ["zero", "one", "two", "few", "many"]
-        .some(cat =>
-          (isOrdinal && this.lookupKeyWithFallback(`${key}_ordinal_${cat}`) !== undefined) ||
-          this.lookupKeyWithFallback(`${key}_${cat}`) !== undefined
-        );
-      if (anySuffixExists) {
-        this.config.onMissingKey?.(key, this.language, this.getFallbackChain(this.language));
-        this.config.devMode && console.warn(`[LocL] Missing plural: "${key}" in "${this.language}"`);
-        return key;
+      const category = this.selectPlural(count, ordinal);
+      value = suffix(category);
+      if (value !== undefined) { return value; }
+      other = category === "other" ? undefined : suffix("other");
+      if (other === undefined && !PLURAL_CATEGORIES.some(cat =>
+        cat !== "other" && cat !== category && suffix(cat) !== undefined)) {
+        return base;
       }
     }
-    return undefined;
+    this.config.onMissingKey?.(key, this.language, chain.slice());
+    this.config.devMode && console.warn(`[LocL] Missing plural: "${key}" in "${this.language}"`);
+    return other ?? MISSING_PLURAL;
   }
 
+  private probeSuffixes(message: KeyPlan, chain: string[], exact?: string): unknown {
+    let hasCategory = false;
+    for (const lang of chain) {
+      let tree: any = this.scope ? this.buildScopedTranslationObject(lang) : this.resources[lang];
+      let step = message.path;
+      while (tree && typeof tree === "object") {
+        const { key, first, prefixes, unsafe } = step;
+        if (exact !== undefined) {
+          if (step.exact !== exact) {
+            step.exact = exact;
+            step.exactKey = key + "_" + exact;
+          }
+          const fullKey = step.exactKey!;
+          if (key === first) {
+            const value = tree[fullKey];
+            if (value !== undefined) { return value; }
+          } else if (fullKey in tree && Object.prototype.hasOwnProperty.call(tree, fullKey)) {
+            return this.lookupSuffix(message, exact, chain);
+          }
+        }
+        if (!hasCategory) {
+          const keys = step.suffixKeys ??= PLURAL_CATEGORIES.map(c => key + "_" + c);
+          for (const k of keys) {
+            if (k in tree) {
+              if (exact === undefined) { return undefined; }
+              hasCategory = true;
+              break;
+            }
+          }
+        }
+        if (key === first) { break; }
+        if (prefixes) {
+          for (const prefix of prefixes) {
+            if (prefix in tree) {
+              return exact === undefined ? undefined : this.lookupSuffix(message, exact, chain);
+            }
+          }
+        }
+        if (unsafe && !Object.prototype.hasOwnProperty.call(tree, first)) { break; }
+        tree = tree[first];
+        step = step.next ??= this.createPath(key.slice(first.length + 1));
+      }
+    }
+    return hasCategory ? undefined : NO_SUFFIX;
+  }
+
+  private lookupSuffix(message: KeyPlan, suffix: string, chain: string[]) {
+    const suffixes = message.suffixes ??= Object.create(null);
+    const slot = suffix.includes("=") ? "=" : suffix;
+    let path = suffixes[slot];
+    if (!path || (slot === "=" && path.key !== message.path.key + "_" + suffix)) {
+      path = suffixes[slot] = this.createPath(message.path.key + "_" + suffix);
+    }
+    return this.lookupKeyWithFallback(path, chain);
+  }
 
   /* =========================================================================
    * Internal Lookups, Formatters & DOM Helpers
@@ -863,8 +927,16 @@ export class LocL<
   }
 
   private buildLanguageScopeCacheKey(language: Language<T>): string {
+    const keys = this.lookupCache.scopeKeys;
+    const cached = keys?.get(language);
+    if (cached !== undefined) { return cached; }
     const scopeKey = typeof this.scope === "string" ? "single:" + this.scope : JSON.stringify(this.scope);
-    return `${language}::${scopeKey}`;
+    const key = `${language}::${scopeKey}`;
+    if (keys) {
+      trimCache(keys, 10);
+      keys.set(language, key);
+    }
+    return key;
   }
 
   private invalidateCacheForLanguage(lang: Language<T> | string) {
@@ -876,27 +948,44 @@ export class LocL<
     }
   }
 
-  private lookupKeyWithFallback(key: string, base?: object) {
-    const keys = key.split(".");
+  private get translationView() { return this; }
 
-    if (base) {
-      const res = this.findNestedValue(keys, base);
-      if (res !== undefined) { return res; }
+  private lookupChain(): string[] {
+    if (!this.config.useCache) { return this.getFallbackChain(); }
+    const cache = this.lookupCache;
+    if (cache.chain?.[0] !== this.language) { cache.chain = this.getFallbackChain(); }
+    return cache.chain;
+  }
+
+  private getKeyPlan(key: string): KeyPlan {
+    let message = this.keyPlans?.get(key);
+    if (!message) {
+      message = { path: this.createPath(key) };
+      if (this.config.useCache) {
+        const plans = this.rootInstance.keyPlans ??= new Map();
+        trimCache(plans, MAX_KEY_PLANS);
+        plans.set(key, message);
+      }
     }
+    return message;
+  }
 
-    const chain = this.getFallbackChain(this.language);
-    for (const lang of chain) {
-      const langObj = this.buildScopedTranslationObject(lang);
+  private lookupKeyWithFallback(path: PathStep, chain: string[]) {
+    for (let i = 0; i < chain.length; i++) {
+      const lang = chain[i];
+      const langObj = this.scope ? this.buildScopedTranslationObject(lang) : this.resources[lang];
       if (!langObj) { continue; }
-      const res = this.findNestedValue(keys, langObj);
+      const res = this.findNestedValue(path, langObj);
       if (res !== undefined) { return res; }
     }
+    return undefined;
+  }
 
-    this.config.onMissingKey?.(key, this.language, chain);
+  private reportMissing(key: string, chain: string[]) {
+    this.config.onMissingKey?.(key, this.language, chain.slice());
     if (this.config.devMode) {
       console.warn(`[LocL] Missing key: "${key}" in "${this.language}" (fallback chain: ${chain.join(" -> ")})`);
     }
-    return undefined;
   }
 
   private buildScopedTranslationObject(language: Language<T>): object | undefined {
@@ -912,12 +1001,7 @@ export class LocL<
       const result = this.scope.split(".")
         .reduce<Record<string, any> | undefined>((acc, k) => acc?.[k], langObject);
       if (this.config.useCache) {
-        if (this.cache.size >= MAX_SCOPE_CACHE) {
-          const keysToDelete = Array.from(this.cache.keys()).slice(0, 100);
-          for (const k of keysToDelete) {
-            this.cache.delete(k);
-          }
-        }
+        trimCache(this.cache, MAX_SCOPE_CACHE);
         this.cache.set(cacheKey, result);
       }
       result === undefined && this.config.devMode && console.warn(`[LocL] Missing namespace: "${this.scope}" in "${this.language}"`);
@@ -937,12 +1021,7 @@ export class LocL<
         }
       }
       if (this.config.useCache) {
-        if (this.cache.size >= MAX_SCOPE_CACHE) {
-          const keysToDelete = Array.from(this.cache.keys()).slice(0, 100);
-          for (const k of keysToDelete) {
-            this.cache.delete(k);
-          }
-        }
+        trimCache(this.cache, MAX_SCOPE_CACHE);
         this.cache.set(cacheKey, combined);
       }
       return combined;
@@ -953,62 +1032,79 @@ export class LocL<
     return undefined;
   }
 
-  private findNestedValue(keys: string[], tree: any): any {
-    if (keys.length === 0) { return tree; }
-    if (!tree || typeof tree !== "object") { return undefined; }
-
-    const fullKey = keys.join(".");
-    if (Object.prototype.hasOwnProperty.call(tree, fullKey)) {
-      return tree[fullKey];
+  private createPath(key: string): PathStep {
+    const end = key.indexOf(".");
+    const first = end < 0 ? key : key.slice(0, end);
+    const step: PathStep = { key, first, unsafe: this.isUnsafeObjectKey(first) };
+    for (let dot = key.lastIndexOf("."); dot > end; dot = key.lastIndexOf(".", dot - 1)) {
+      (step.prefixes ??= []).push(key.slice(0, dot));
     }
+    return step;
+  }
 
-    for (let i = keys.length - 1; i >= 1; i--) {
-      const prefix = keys.slice(0, i).join(".");
-      if (Object.prototype.hasOwnProperty.call(tree, prefix)) {
-        const remaining = keys.slice(i);
-        const res = this.findNestedValue(remaining, tree[prefix]);
-        if (res !== undefined) {
-          return res;
+  private findNestedValue(path: PathStep, tree: any): any {
+    while (tree && typeof tree === "object") {
+      const { key, first, prefixes, unsafe } = path;
+      if (first === key) {
+        return !unsafe || Object.prototype.hasOwnProperty.call(tree, key) ? tree[key] : undefined;
+      }
+      if (key in tree && Object.prototype.hasOwnProperty.call(tree, key)) { return tree[key]; }
+      if (prefixes) {
+        for (const prefix of prefixes) {
+          if (Object.prototype.hasOwnProperty.call(tree, prefix)) {
+            const result = this.findNestedValue(this.createPath(key.slice(prefix.length + 1)), tree[prefix]);
+            if (result !== undefined) { return result; }
+          }
         }
       }
-    }
-
-    const first = keys[0];
-    if (Object.prototype.hasOwnProperty.call(tree, first)) {
-      return this.findNestedValue(keys.slice(1), tree[first]);
-    }
-    if (!this.isUnsafeObjectKey(first) && first in tree && tree[first] !== undefined) {
-      return this.findNestedValue(keys.slice(1), tree[first]);
+      if (unsafe && !Object.prototype.hasOwnProperty.call(tree, first)) { break; }
+      tree = tree[first];
+      path = path.next ??= this.createPath(key.slice(first.length + 1));
     }
     return undefined;
   }
 
-  private getPluralRules(lang: string, type: "cardinal" | "ordinal" = "cardinal"): Intl.PluralRules {
-    const cacheKey = `${lang}::${type}`;
-    let rules = this.pluralRulesCache.get(cacheKey);
-    if (!rules) {
-      rules = new Intl.PluralRules(lang, { type });
-      this.pluralRulesCache.set(cacheKey, rules);
+  private getPluralRules(lang: string, type: "cardinal" | "ordinal" = "cardinal") {
+    const key = type === "cardinal" ? lang : `${lang}::ordinal`;
+    const cache = this.rootInstance.pluralRulesCache ??= new Map();
+    let entry = cache.get(key);
+    if (!entry) {
+      entry = { rules: new Intl.PluralRules(lang, { type }), small: [] };
+      cache.set(key, entry);
     }
-    return rules;
+    return entry;
+  }
+
+  private selectPlural(count: number, ordinal: boolean): string {
+    const { rules, small } = this.getPluralRules(this.language, ordinal ? "ordinal" : "cardinal");
+    if (this.config.useCache && Number.isInteger(count) && count >= 0 && count < 100) {
+      return small[count] ??= rules.select(count);
+    }
+    return rules.select(count);
   }
 
   private getDateTimeFormat(lang: string): Intl.DateTimeFormat {
-    let fmt = this.dateTimeFormatCache.get(lang);
+    const cache = this.rootInstance.dateTimeFormatCache ??= new Map();
+    let fmt = cache.get(lang);
     if (!fmt) {
       fmt = new Intl.DateTimeFormat(lang);
-      this.dateTimeFormatCache.set(lang, fmt);
+      cache.set(lang, fmt);
     }
     return fmt;
   }
 
-  private getNumberFormat(lang: string): Intl.NumberFormat {
-    let fmt = this.numberFormatCache.get(lang);
-    if (!fmt) {
-      fmt = new Intl.NumberFormat(lang);
-      this.numberFormatCache.set(lang, fmt);
+  private formatNumber(value: number): string {
+    const lang = this.language;
+    const cache = this.rootInstance.numberFormatCache ??= new Map();
+    let entry = cache.get(lang);
+    if (!entry) {
+      entry = { format: new Intl.NumberFormat(lang), small: [] };
+      cache.set(lang, entry);
     }
-    return fmt;
+    if (this.config.useCache && Number.isInteger(value) && value >= 0 && value < 1000 && !Object.is(value, -0)) {
+      return entry.small[value] ??= entry.format.format(value);
+    }
+    return entry.format.format(value);
   }
 
   private applyNamedFormatter(value: string, formatter: keyof EffectiveFormatters<F, UseDefaultFormatter>, args?: any): string {
@@ -1142,9 +1238,9 @@ export class LocL<
 
   private makeReadOnly<T extends object>(obj: T): T {
     const self = this;
-    if (this.proxyCache.has(obj)) {
-      return this.proxyCache.get(obj);
-    }
+    const cache = this.proxyCache ??= new WeakMap();
+    const cached = cache.get(obj);
+    if (cached) { return cached; }
     const proxy = new Proxy(obj, {
       get(target, prop, receiver) {
         const val = Reflect.get(target, prop, receiver);
@@ -1155,7 +1251,7 @@ export class LocL<
       defineProperty: () => false,
       setPrototypeOf: () => false
     });
-    this.proxyCache.set(obj, proxy);
+    cache.set(obj, proxy);
     return proxy;
   }
 

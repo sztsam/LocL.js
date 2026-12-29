@@ -6,6 +6,26 @@ export type DefaultFormatters = typeof defaultFormatters;
 const listFormatCache = new Map<string, Intl.ListFormat>();
 const displayNamesCache = new Map<string, Intl.DisplayNames>();
 
+function reuseFormatter<T>(create: (locale?: string, option?: string) => T) {
+  let lastLocale: string | undefined;
+  let lastOption: string | undefined;
+  let formatter: T | undefined;
+  return (locale?: string, option?: string): T => {
+    if (!formatter || lastLocale !== locale || lastOption !== option) {
+      formatter = create(locale, option);
+      lastLocale = locale;
+      lastOption = option;
+    }
+    return formatter;
+  };
+}
+
+const numberFormat = reuseFormatter((locale, style) =>
+  new Intl.NumberFormat(locale, { style: style as Intl.NumberFormatOptions["style"] }));
+const currencyFormat = reuseFormatter((locale, currency) =>
+  new Intl.NumberFormat(locale, { style: "currency", currency }));
+const relativeFormat = reuseFormatter(locale =>
+  new Intl.RelativeTimeFormat(locale, { numeric: "auto" }));
 
 /**
  * A collection of default formatting functions that can be used in translations.
@@ -75,11 +95,10 @@ export const defaultFormatters = {
    */
   number: (val: any, args: string[] = []) => {
     const locales = args[0] || undefined;
-    const options: Intl.NumberFormatOptions = {};
-    if (args[1]) options.style = args[1] as Intl.NumberFormatOptions["style"];
+    const style = args[1] || undefined;
     const num = Number(val);
     if (isNaN(num)) { return String(val); }
-    return new Intl.NumberFormat(locales, options).format(num);
+    return numberFormat(locales, style).format(num);
   },
 
   /**
@@ -95,10 +114,7 @@ export const defaultFormatters = {
     const locales = args[1] || undefined;
     const num = Number(val);
     if (isNaN(num)) { return String(val); }
-    return new Intl.NumberFormat(locales, {
-      style: "currency",
-      currency,
-    }).format(val);
+    return currencyFormat(locales, currency).format(val);
   },
 
   /**
@@ -127,8 +143,7 @@ export const defaultFormatters = {
    */
   relativeDate: (val: any, args: string[] = []) => {
     const locales = args[0] || undefined;
-    const options: Intl.RelativeTimeFormatOptions = { numeric: "auto" };
-    const rtf = new Intl.RelativeTimeFormat(locales, options);
+    const rtf = relativeFormat(locales);
     const time = new Date(val).getTime();
     if (isNaN(time)) { return String(val); }
     const diff = (time - Date.now()) / 1000;

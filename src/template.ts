@@ -2,7 +2,7 @@ import type { FormatterCall, TemplateChunk } from "./types.js";
 
 export function compileTemplate(text: string, accent?: (value: string) => string): TemplateChunk[] {
   const formatLit = (str: string): string => {
-    const unescaped = str.replace(/\\([{}])/g, "$1");
+    const unescaped = !str.includes("\\") ? str : str.replace(/\\([{}])/g, "$1");
     return accent ? accent(unescaped) : unescaped;
   };
 
@@ -38,6 +38,13 @@ export function compileTemplate(text: string, accent?: (value: string) => string
             inner = inner.slice(1, -1);
           }
 
+          lastIndex = i + 1;
+          start = -1;
+          if (!inner.includes(",") && !inner.includes("|")) {
+            chunks.push({ type: "var", name: inner.trim(), raw, formatters: [] });
+            continue;
+          }
+
           const selectMatch = inner.match(/^\s*([^,]+),\s*select\s*,\s*([\s\S]+)$/);
           if (selectMatch) {
             const field = selectMatch[1].trim();
@@ -70,9 +77,6 @@ export function compileTemplate(text: string, accent?: (value: string) => string
               chunks.push({ type: "var", name, raw, formatters });
             }
           }
-
-          lastIndex = i + 1;
-          start = -1;
         }
       }
     }

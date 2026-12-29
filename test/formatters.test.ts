@@ -1,4 +1,4 @@
-import { defaultFormatters } from '../src/formatters';
+import { defaultFormatters } from '../src/formatters.js';
 
 describe('defaultFormatters', () => {
   it('should convert a string to uppercase', () => {
@@ -281,5 +281,24 @@ describe('defaultFormatters', () => {
       expect(defaultFormatters.displayName("de", ["language", "en-GB"])).toBe("de");
       ofSpy.mockRestore();
     });
+  });
+});
+describe('reusing built-in formatters', () => {
+  it('respects locale and style changes and recovers after invalid options', () => {
+    for (const locale of ['de', 'en', 'de']) {
+      for (const style of ['decimal', 'percent'] as const) {
+        const expected = new Intl.NumberFormat(locale, { style });
+        expect(defaultFormatters.number(0.5, [locale, style])).toBe(expected.format(0.5));
+        expect(defaultFormatters.number(1.5, [locale, style])).toBe(expected.format(1.5));
+      }
+      for (const currency of ['EUR', 'JPY']) {
+        const expected = new Intl.NumberFormat(locale, { style: 'currency', currency });
+        expect(defaultFormatters.currency(2, [currency, locale])).toBe(expected.format(2));
+        expect(() => defaultFormatters.currency(1, ['BADCODE', locale])).toThrow(RangeError);
+        expect(defaultFormatters.currency(3, [currency, locale])).toBe(expected.format(3));
+      }
+      const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+      expect(defaultFormatters.relativeDate(Date.now() + 172800000, [locale])).toBe(relative.format(2, 'day'));
+    }
   });
 });

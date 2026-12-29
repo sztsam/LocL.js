@@ -8,7 +8,7 @@
 
 ## Features ✨
 
-- **🚀 10x–20x Execution Throughput**: Compiled token cache memoizes template execution plans on first lookup, eliminating regex scanning and string splitting in the hot path.
+- **🚀 Fast repeated lookups** reuse parsed key paths, compiled template tokens, and locale-specific results from `Intl`. LocL reads the current dictionary on every call, so resource updates and dotted keys retain their precedence.
 - **🛠️ Built-in Developer CLI (`locl`)**: Automatic key extraction from source files (`extract`), CI translation parity validation (`check`), visual coverage matrix reports (`status`), automated machine translation (`translate`), and Ahead-of-Time bundling (`compile`).
 - **🤖 Automated AI & Machine Translation (`locl translate`)**: Batch translate missing keys via DeepL, OpenAI (GPT-4o), Google Cloud Translation, or local Ollama (Llama 3), with token masking ensuring `{name}` and `<bold>` tags are never altered.
 - **🛡️ Parameter & Tag Parity Linting (`locl check --lint-params`)**: CI linting that verifies variable placeholders (`{var}`) and XML/JSX tags (`<link>`) match 1:1 between base and secondary language translations.
@@ -41,7 +41,7 @@
 - **🧪 Built-in Pseudo-Localization**: Enterprise QA mode to test layout expansion and unlocalized strings without third-party tooling, preserving tags and interpolation tokens.
 - **📡 Telemetry Hook (`onMissingKey`)**: Production callback to track missing translation keys and plural categories in real-time.
 - **🛡️ Prototype-Safe Dynamic Resources**: Safely merge resources dynamically at runtime with built-in prototype pollution guards and type-evolved translator instances.
-- **💯 100% Test Coverage**: Fully verified across every line, branch, function, and edge case.
+- **💯 Test coverage** includes runtime translations, caching, fallback behavior, and framework integrations. Run `npm test` for the current Jest coverage report.
 
 ---
 
@@ -1680,6 +1680,14 @@ console.log(multiT.t("dashboard.welcome", { name: "Alice" })); // "Welcome, Alic
 - **`get(key?)`**: Returns the raw translation value or the entire active scoped dictionary.
 - **`getObj(key)`**: Returns a typed nested object from the translation tree.
 - **`tt(key?, values?, format?)`**: Untyped translation alias.
+
+---
+
+## Benchmarks
+
+Reproducible throughput, latency, isolated V8 heap, and bundle-size benchmarks comparing **LocL** (`2.5.3`) against `i18next`, `LinguiJS` (`@lingui/core`), `use-intl` / `next-intl`, `intl-messageformat`, `typesafe-i18n`, `rosetta`, `node-polyglot`, and `@fluent/bundle` are available in the [i18n-benchmarks](https://github.com/sztsam/i18n-benchmarks) repository.
+
+See [i18n-benchmarks](https://github.com/sztsam/i18n-benchmarks) for full results, methodology, caveats (e.g., key-lookup vs pre-parsed/flat message libraries, lazy vs eager initialization), exact package versions, isolated heap measurements, and bundle sizes.
 
 ---
 
